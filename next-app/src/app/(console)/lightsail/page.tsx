@@ -134,7 +134,7 @@ export default function LightsailOverviewPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Lightsail</h2>
-          <p className="text-sm text-muted">管理 Lightsail 執行個體的電源狀態</p>
+          <p className="text-sm text-muted">管理 Lightsail 執行個體的電源狀態與防火牆</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onPress={openAddDialog}>
@@ -328,6 +328,27 @@ export default function LightsailOverviewPage() {
             onChange={event => dialogs.rebootIp.setIncludeIpv6(event.target.checked)}
           />
           <label htmlFor="lightsail-reboot-ip-include-ipv6" className="text-sm">同時開通／更換 IPv6 位址</label>
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dialogs.firewall.open}
+        onOpenChange={dialogs.firewall.setOpen}
+        title="確認一鍵開全部防火牆"
+        confirmLabel={dialogs.firewall.pending ? "開啟中…" : "全開防火牆"}
+        danger
+        pending={dialogs.firewall.pending}
+        onConfirm={dialogs.firewall.confirm}
+      >
+        確定要為 <MachineName machine={dialogs.firewall.target} /> 一鍵開啟全部防火牆嗎？此操作將：
+        <br />
+        • 以「全部協定、全部埠（0–65535）」取代目前所有 Lightsail 防火牆規則
+        <br />
+        • 允許所有來源連線（IPv4 0.0.0.0/0；已啟用 IPv6 時同時開放 ::/0）
+        <br />
+        • 立即生效，等於把公網主機的所有服務開放給整個網際網路
+        <div className="mt-2 text-xs text-muted">
+          Lightsail 防火牆只管控公網 IP 的入站流量、不支援拒絕規則，出站一律允許；作業系統內的防火牆（如 ufw／firewalld）仍可能阻擋連線。
         </div>
       </ConfirmDialog>
 

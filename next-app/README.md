@@ -25,7 +25,9 @@
   機器以 `machines.platform`（ec2 / lightsail）區分，狀態查詢與電源操作
   依平台分流（Lightsail 走 GetInstances／StartInstance／StopInstance／
   RebootInstance／DeleteInstance）；Lightsail 更換公網 IP 走動態 IP stop→start
-  或 Static IP 釋放重配，會短暫中斷服務。
+  或 Static IP 釋放重配，會短暫中斷服務。Lightsail 機器總覽另提供一鍵開全部
+  防火牆（以單一 all 規則、來源 0.0.0.0/0 取代現有公網入站規則，已啟用 IPv6
+  時同時開放 ::/0）。
 - AWS EC2 防火牆（`/security-groups`）：依帳號、Region、VPC 管理 Security Groups，
   支援群組建立／刪除與入站／出站規則 CRUD（IPv4／IPv6 CIDR、Managed Prefix List、
   Security Group 參照）；可檢視並替換既有 ENI 的群組集合。
@@ -298,6 +300,7 @@ AWS Security Group 管理另需下列 EC2 權限：
 ```
 
 Lightsail 的一鍵開通另需 `lightsail:SetIpAddressType` 與 `lightsail:GetInstance`；
+一鍵開防火牆另需 `lightsail:PutInstancePublicPorts`（與前述 `lightsail:GetInstance`）；
 更換 IP 另需 `lightsail:StopInstance`、`lightsail:StartInstance`、
 `lightsail:GetStaticIp`、`lightsail:DetachStaticIp`、`lightsail:ReleaseStaticIp`、
 `lightsail:AllocateStaticIp`、`lightsail:AttachStaticIp`。
@@ -386,6 +389,11 @@ Allow group <group> to inspect subscriptions in tenancy
   再指派位址並重開機一次（約 1 分鐘，不更換 IPv4 公網 IP）；Lightsail 走
   `SetIpAddressType dualstack`。Wavelength 機器直接回 400。所有步驟先 Describe
   再寫入，重複執行安全。
+- `/api/machines/:id/firewall`：Lightsail 一鍵開全部防火牆（僅 Lightsail 平台）。
+  先讀 `GetInstance` 判斷是否已啟用 IPv6（dualstack），再以 `PutInstancePublicPorts`
+  送出單一 `protocol: "all"` 規則（埠 0–65535、來源 `0.0.0.0/0`；已啟用 IPv6 時
+  一併帶 `::/0`）取代現有規則。該 API 會關閉未列入請求的埠，操作等於全面開放
+  公網入站；結果寫入操作日誌（`open-firewall`）。
 - `/api/accounts`：AWS 帳號與加密憑證管理；`/:id/test` 可驗證憑證，`/:id/regions/enable` 可開通區域。
   建立帳號時自動快取該帳號的可用區域；`/:id/regions/cache` 提供快取讀取
   （`?platform=`＋`backfill=0` 唯讀模式）與手動重新整理（POST）。開機器的

@@ -55,6 +55,9 @@ export function useMachines(platform: Platform) {
   const [terminateOpen, setTerminateOpen] = useState(false);
   const [ipv6Target, setIpv6Target] = useState<MachineRow | null>(null);
   const [ipv6Open, setIpv6Open] = useState(false);
+  const [firewallTarget, setFirewallTarget] = useState<MachineRow | null>(null);
+  const [firewallOpen, setFirewallOpen] = useState(false);
+  const [firewallPending, setFirewallPending] = useState(false);
 
   const loadMachines = useCallback(async () => {
     try {
@@ -184,6 +187,12 @@ export function useMachines(platform: Platform) {
     setIpv6Open(true);
   }
 
+  function requestOpenFirewall(machine: MachineRow) {
+    if (machine.platform !== "lightsail") return;
+    setFirewallTarget(machine);
+    setFirewallOpen(true);
+  }
+
 
   async function confirmStop() {
     const machine = stopTarget;
@@ -264,6 +273,26 @@ export function useMachines(platform: Platform) {
     }
   }
 
+  async function confirmOpenFirewall() {
+    const machine = firewallTarget;
+    if (!machine || actionPendingId !== null || firewallPending) return;
+    setFirewallOpen(false);
+    setFirewallTarget(null);
+    setFirewallPending(true);
+    setActionPendingId(machine.id);
+    try {
+      const response = await fetch(`/api/machines/${machine.id}/firewall`, { method: "POST" });
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ message?: string; ipv6Opened?: boolean }>(response);
+      toast.success(payload.message || "已開啟全部防火牆");
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "開啟防火牆失敗");
+    } finally {
+      setFirewallPending(false);
+      setActionPendingId(null);
+    }
+  }
+
   return {
     machines,
     loading,
@@ -280,6 +309,7 @@ export function useMachines(platform: Platform) {
       onReboot: requestReboot,
       onRebootIp: requestRebootIp,
       onIpv6: requestIpv6,
+      onOpenFirewall: requestOpenFirewall,
       onTerminate: requestTerminate,
     },
     dialogs: {
@@ -296,6 +326,13 @@ export function useMachines(platform: Platform) {
         setIncludeIpv6: setRebootIpIncludeIpv6,
       },
       ipv6: { target: ipv6Target, open: ipv6Open, setOpen: setIpv6Open, confirm: confirmIpv6, pending: ipv6Pending },
+      firewall: {
+        target: firewallTarget,
+        open: firewallOpen,
+        setOpen: setFirewallOpen,
+        confirm: confirmOpenFirewall,
+        pending: firewallPending,
+      },
     },
   };
 }

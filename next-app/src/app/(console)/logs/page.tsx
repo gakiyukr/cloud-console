@@ -34,6 +34,7 @@ const ACTION_LABELS: Record<string, string> = {
   reboot: "重啟執行個體",
   terminate: "終止執行個體",
   "reboot-ip": "更換公網 IP",
+  "open-firewall": "開防火牆",
   "enable-ipv6": "開通 IPv6",
   machine_remove: "自清單移除機器",
   init_zone: "初始化 WL Zone",
