@@ -21,7 +21,7 @@
 
 ### 尚未包含（M3 後續）
 
-SSH 公鑰、OCI 分享目標。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼、DDNS、Captcha 已於 M3.1–M3.4 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
+OCI 分享目標（含 OCI 換 IP 與 Lightsail 靜態 IP 分享流程）。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼、DDNS、Captcha、SSH 公鑰、EC2／Lightsail／OCI／Wavelength 建機已於 M3.1–M3.5 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 
