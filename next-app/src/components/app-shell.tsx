@@ -7,6 +7,7 @@ import {
   Cloud,
   CloudCog,
   Cpu,
+  Download,
   Globe2,
   KeyRound,
   LayoutDashboard,
@@ -67,6 +68,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/logs", label: "操作日誌", icon: ScrollText },
       { href: "/accounts", label: "帳號管理", icon: KeyRound },
+      { href: "/export", label: "匯出 JSON", icon: Download },
       { href: "/share", label: "分享連結", icon: Share2 },
       { href: "/settings", label: "設定", icon: Settings },
     ],

@@ -495,6 +495,12 @@ Allow group <group> to inspect subscriptions in tenancy
 所有 `/api` 端點（SSO 登入流程、session 查詢與 `/api/share/:token/*` 公開
 分享端點除外）都要求有效登入 session，且 session 內 email 必須在允許清單中。
 
+### 匯出 JSON（遷移用）
+
+- `POST /api/export`：需 owner session 與 CSRF；用 Worker 的 `CREDENTIAL_ENCRYPTION_KEY` 解密 AWS/OCI 憑證與 OIDC client secret，回傳 `cloud-console-export-v1` JSON（no-store、attachment）。body 可帶 `{ "reencrypt_key": "<Base64 32 bytes>" }`，改用新金鑰重新加密，檔案不含明文。
+- 頁面：`/export`（管理 → 匯出 JSON）。未填新金鑰時檔案含明文憑證，下載後應立即匯入 Go 版並刪除。
+- 不含 `auth_sessions`、`oidc_auth_states`、`emergency_login_tokens`、`cap_*` 等短效認證資料；其餘業務表原樣輸出。
+
 ### OCI 擴充端點（A–D）
 
 - `PATCH /api/instances/:id/name`：修改 OCI 顯示名稱。
