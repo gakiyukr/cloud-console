@@ -369,6 +369,8 @@ export default function LightsailOverviewPage() {
             actions={{
               onStart: actions.onStart, onStop: actions.onStop,
               onReboot: actions.onReboot, onTerminate: actions.onTerminate,
+              onOpenFirewall: actions.onOpenFirewall,
+              onManageFirewall: openFirewallManager,
             }}
           />
         </Card.Content>

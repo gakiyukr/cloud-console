@@ -8,6 +8,7 @@
 - **帳號**：AWS 與 OCI 帳號 CRUD，憑證以 AES-256-GCM 加密存 SQLite；AAD 沿用舊版 `aws-console-credentials:v1` / `oci-console-credentials:v1`，可直接解密既有 D1 密文。
 - **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止。
 - **OCI**：執行個體清單（多帳號／多區域快取）、單台查詢、五種電源操作。
+- **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
 - **日誌**：操作稽核與查詢。
 - **阿里雲守護**：與 console 同進程運行 `RunDaemonContext` 與 Telegram Bot；獨立 `guardhome/` 保存 config.json、state.json、heartbeat.json、cycle.lock、logs 與 backups；網頁提供狀態、實例 CRUD、開關機、排程、暫停、立即檢測、設定與日誌。
 - **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、OCI 執行個體、阿里雲守護、帳號管理、操作日誌。

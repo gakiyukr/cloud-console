@@ -32,6 +32,8 @@ type AWSClient interface {
 	LightsailAction(ctx context.Context, region, name, action string) error
 	ListEC2Regions(ctx context.Context) ([]string, error)
 	ListLightsailRegions(ctx context.Context) ([]string, error)
+	ListLightsailFirewall(ctx context.Context, region, name string) ([]aws.FirewallRule, bool, error)
+	PutLightsailFirewall(ctx context.Context, region, name string, rules []aws.FirewallRule) error
 }
 
 // OCIClient 是 handler 需要的 OCI 能力。
@@ -94,6 +96,11 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/machines", s.mutation(s.handleMachinesCreate))
 	mux.HandleFunc("DELETE /api/machines/{id}", s.mutation(s.handleMachinesDelete))
 	mux.HandleFunc("POST /api/machines/{id}/action", s.mutation(s.handleMachinesAction))
+	mux.HandleFunc("GET /api/machines/{id}/firewall/rules", s.protected(s.handleFirewallRulesList))
+	mux.HandleFunc("POST /api/machines/{id}/firewall", s.mutation(s.handleFirewallOpenAll))
+	mux.HandleFunc("POST /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleCreate))
+	mux.HandleFunc("PATCH /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleUpdate))
+	mux.HandleFunc("DELETE /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleDelete))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
 	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))

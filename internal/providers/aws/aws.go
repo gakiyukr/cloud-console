@@ -4,6 +4,7 @@ package aws
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/lightsail"
+	lightsailtypes "github.com/aws/aws-sdk-go-v2/service/lightsail/types"
 )
 
 // Credentials 是解密後的 AWS 憑證。
@@ -213,4 +215,103 @@ func NameFromTags(tags []ec2types.Tag, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// FirewallRule 是 Lightsail 公網入站規則（API 與 UI 共用形狀）。
+type FirewallRule struct {
+	Key             string   `json:"key,omitempty"`
+	FromPort        int32    `json:"fromPort"`
+	ToPort          int32    `json:"toPort"`
+	Protocol        string   `json:"protocol"`
+	Cidrs           []string `json:"cidrs,omitempty"`
+	IPv6Cidrs       []string `json:"ipv6Cidrs,omitempty"`
+	CidrListAliases []string `json:"cidrListAliases,omitempty"`
+	State           string   `json:"state,omitempty"`
+}
+
+// FirewallRuleKey 以排序後的欄位產生穩定鍵，供 PATCH/DELETE 樂觀鎖使用。
+func FirewallRuleKey(rule FirewallRule) string {
+	sorted := func(values []string) []string {
+		out := append([]string(nil), values...)
+		sort.Strings(out)
+		return out
+	}
+	payload := struct {
+		Protocol        string   `json:"protocol"`
+		FromPort        int32    `json:"fromPort"`
+		ToPort          int32    `json:"toPort"`
+		Cidrs           []string `json:"cidrs"`
+		IPv6Cidrs       []string `json:"ipv6Cidrs"`
+		CidrListAliases []string `json:"cidrListAliases"`
+	}{
+		Protocol: strings.ToLower(rule.Protocol), FromPort: rule.FromPort, ToPort: rule.ToPort,
+		Cidrs: sorted(rule.Cidrs), IPv6Cidrs: sorted(rule.IPv6Cidrs), CidrListAliases: sorted(rule.CidrListAliases),
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
+}
+
+// ListLightsailFirewall 讀取執行個體目前開放的入站規則，並回報是否已啟用 IPv6。
+func (p *Provider) ListLightsailFirewall(ctx context.Context, region, name string) ([]FirewallRule, bool, error) {
+	client := p.lightsailClient(region)
+	instanceOut, err := client.GetInstance(ctx, &lightsail.GetInstanceInput{InstanceName: aws.String(name)})
+	if err != nil {
+		return nil, false, err
+	}
+	ipv6 := false
+	if instanceOut.Instance != nil {
+		ipv6 = instanceOut.Instance.IpAddressType == lightsailtypes.IpAddressTypeDualstack || len(instanceOut.Instance.Ipv6Addresses) > 0
+	}
+	out, err := client.GetInstancePortStates(ctx, &lightsail.GetInstancePortStatesInput{InstanceName: aws.String(name)})
+	if err != nil {
+		return nil, ipv6, err
+	}
+	rules := make([]FirewallRule, 0, len(out.PortStates))
+	for _, state := range out.PortStates {
+		if state.State != "" && state.State != lightsailtypes.PortStateOpen {
+			continue
+		}
+		protocol := strings.ToLower(string(state.Protocol))
+		switch protocol {
+		case "tcp", "udp", "icmp", "icmpv6", "all":
+		default:
+			continue
+		}
+		rule := FirewallRule{
+			FromPort: state.FromPort, ToPort: state.ToPort, Protocol: protocol,
+			Cidrs: append([]string(nil), state.Cidrs...), IPv6Cidrs: append([]string(nil), state.Ipv6Cidrs...),
+			CidrListAliases: append([]string(nil), state.CidrListAliases...), State: string(state.State),
+		}
+		if rule.State == "" {
+			rule.State = "open"
+		}
+		rule.Key = FirewallRuleKey(rule)
+		rules = append(rules, rule)
+	}
+	return rules, ipv6, nil
+}
+
+// PutLightsailFirewall 以傳入規則完整取代目前公網入站規則。
+func (p *Provider) PutLightsailFirewall(ctx context.Context, region, name string, rules []FirewallRule) error {
+	portInfos := make([]lightsailtypes.PortInfo, 0, len(rules))
+	for _, rule := range rules {
+		info := lightsailtypes.PortInfo{
+			FromPort: rule.FromPort, ToPort: rule.ToPort,
+			Protocol: lightsailtypes.NetworkProtocol(strings.ToLower(rule.Protocol)),
+		}
+		if len(rule.Cidrs) > 0 {
+			info.Cidrs = append([]string(nil), rule.Cidrs...)
+		}
+		if len(rule.IPv6Cidrs) > 0 {
+			info.Ipv6Cidrs = append([]string(nil), rule.IPv6Cidrs...)
+		}
+		if len(rule.CidrListAliases) > 0 {
+			info.CidrListAliases = append([]string(nil), rule.CidrListAliases...)
+		}
+		portInfos = append(portInfos, info)
+	}
+	_, err := p.lightsailClient(region).PutInstancePublicPorts(ctx, &lightsail.PutInstancePublicPortsInput{
+		InstanceName: aws.String(name), PortInfos: portInfos,
+	})
+	return err
 }

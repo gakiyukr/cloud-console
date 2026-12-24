@@ -22,7 +22,8 @@ import (
 )
 
 type fakeAWS struct {
-	actions []string
+	actions       []string
+	firewallRules []aws.FirewallRule
 }
 
 func (f *fakeAWS) DescribeEC2(ctx context.Context, region string, ids []string) (map[string]aws.EC2Instance, error) {
@@ -48,6 +49,17 @@ func (f *fakeAWS) ListEC2Regions(ctx context.Context) ([]string, error) {
 }
 func (f *fakeAWS) ListLightsailRegions(ctx context.Context) ([]string, error) {
 	return []string{"us-east-1"}, nil
+}
+func (f *fakeAWS) ListLightsailFirewall(ctx context.Context, region, name string) ([]aws.FirewallRule, bool, error) {
+	out := append([]aws.FirewallRule(nil), f.firewallRules...)
+	for i := range out {
+		out[i].Key = aws.FirewallRuleKey(out[i])
+	}
+	return out, true, nil
+}
+func (f *fakeAWS) PutLightsailFirewall(ctx context.Context, region, name string, rules []aws.FirewallRule) error {
+	f.firewallRules = append([]aws.FirewallRule(nil), rules...)
+	return nil
 }
 
 type fakeOCI struct {
