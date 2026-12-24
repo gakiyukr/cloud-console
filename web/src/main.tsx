@@ -16,6 +16,7 @@ import NetworkPage from './pages/Network'
 import ReservedIPsPage from './pages/ReservedIPs'
 import ObservabilityPage from './pages/Observability'
 import TenantPage from './pages/Tenant'
+import DDnsPage from './pages/DDns'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -54,6 +55,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/share" element={<SharePage />} />
+          <Route path="/ddns" element={<DDnsPage />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

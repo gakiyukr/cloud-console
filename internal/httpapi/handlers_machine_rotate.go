@@ -69,9 +69,15 @@ func (s *Server) handleMachineRebootIP(w http.ResponseWriter, r *http.Request) {
 	if outcome.PreviousIP == "" {
 		message = "已配置公網 IP：" + outcome.NewIP
 	}
+	ddnsWarning := ""
+	if strings.EqualFold(machine.Platform, "ec2") && !machine.IsWavelength {
+		if _, err := s.syncMachineDDNS(r.Context(), machine, outcome.NewIP); err != nil {
+			ddnsWarning = "DDNS 同步失敗：" + err.Error()
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "previousIp": outcome.PreviousIP, "newIp": outcome.NewIP,
 		"method": outcome.Method, "ipv6Rotated": outcome.IPv6Rotated,
-		"warnings": outcome.Warnings, "message": message,
+		"warnings": outcome.Warnings, "ddnsWarning": nilIfEmpty(ddnsWarning), "message": message,
 	})
 }

@@ -17,6 +17,8 @@ const (
 	OIDCSecretAAD = "aws-console-oidc-secret:v1"
 	// ProxyPasswordAAD 與舊版代理密碼密文相容。
 	ProxyPasswordAAD = "aws-console-proxy-password:v1"
+	// DDNSTokenAAD 與舊版 Cloudflare DDNS Token 密文相容。
+	DDNSTokenAAD = "aws-console-ddns-token:v1"
 )
 
 // DecodeKey 解析 Base64 主金鑰，必須剛好 32 bytes。
