@@ -195,6 +195,25 @@ func (f *fakeOCI) RotateEphemeralPublicIP(ctx context.Context, region, compartme
 	f.actions = append(f.actions, "oci:rotate-ip")
 	return &oci.RotateIPResult{PreviousIP: "203.0.113.52", NewIP: "203.0.113.53", Deleted: true, Attempts: 1}, nil
 }
+func (f *fakeOCI) EnableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*oci.IPv6EnableResult, error) {
+	return &oci.IPv6EnableResult{IPv6Address: "2603:c023:8000:100::1", Warnings: []string{}}, nil
+}
+func (f *fakeOCI) DisableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*oci.IPv6DisableResult, error) {
+	return &oci.IPv6DisableResult{Removed: 1, Addresses: []string{"2603:c023:8000:100::1"}}, nil
+}
+func (f *fakeOCI) RotateInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*oci.IPv6RotateResult, error) {
+	return &oci.IPv6RotateResult{PreviousIP: "2603:c023:8000:100::1", NewIP: "2603:c023:8000:100::2", Warnings: []string{}}, nil
+}
+func (f *fakeOCI) OpenInstanceSecurityList(ctx context.Context, region, compartment, instanceID string) ([]string, []string, error) {
+	f.actions = append(f.actions, "oci:open-firewall")
+	return []string{"ingress 6 ← 0.0.0.0/0"}, []string{}, nil
+}
+func (f *fakeOCI) CleanHostFirewall(ctx context.Context, region, compartment, instanceID string) (*oci.AgentCommandResult, error) {
+	return &oci.AgentCommandResult{CommandID: "ocid1.instanceagentcommand.oc1..c", Output: "ok"}, nil
+}
+func (f *fakeOCI) SetRootPassword(ctx context.Context, region, compartment, instanceID, password string) (*oci.AgentCommandResult, error) {
+	return &oci.AgentCommandResult{CommandID: "ocid1.instanceagentcommand.oc1..p", Output: "root password updated"}, nil
+}
 func (f *fakeOCI) GetTrafficData(ctx context.Context, region, compartment, vnicID string, start, end time.Time, interval string) (*oci.TrafficSeries, error) {
 	return &oci.TrafficSeries{Time: []string{"2026-12-24T00:00:00Z"}, Inbound: []float64{1024}, Outbound: []float64{2048}}, nil
 }

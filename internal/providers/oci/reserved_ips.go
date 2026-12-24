@@ -27,6 +27,7 @@ type VNICOption struct {
 	DisplayName string `json:"displayName"`
 	PublicIP    string `json:"publicIp"`
 	Hostname    string `json:"hostname"`
+	SubnetID    string `json:"subnetId"`
 	PrivateIPID string `json:"privateIpId"`
 }
 
@@ -182,7 +183,7 @@ func (p *Provider) ListInstanceVNICs(ctx context.Context, region, compartment, i
 		}
 		out = append(out, VNICOption{
 			VNICID: vnicID, DisplayName: strValue(vnic.DisplayName), PublicIP: strValue(vnic.PublicIp),
-			Hostname: strValue(vnic.HostnameLabel), PrivateIPID: privateIPID,
+			Hostname: strValue(vnic.HostnameLabel), SubnetID: strValue(vnic.SubnetId), PrivateIPID: privateIPID,
 		})
 	}
 	return out, nil
