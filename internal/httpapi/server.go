@@ -259,6 +259,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/instances/create", s.mutation(s.handleOCICreateInstance))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
 	mux.HandleFunc("POST /api/instances/{id}/reboot-ip", s.mutation(s.handleInstanceRebootIP))
+	mux.HandleFunc("POST /api/instances/{id}/dns", s.mutation(s.handleOCIInstanceDNS))
 	mux.HandleFunc("POST /api/instances/{id}/ipv6", s.mutation(s.handleInstanceIPv6Enable))
 	mux.HandleFunc("DELETE /api/instances/{id}/ipv6", s.mutation(s.handleInstanceIPv6Disable))
 	mux.HandleFunc("POST /api/instances/{id}/rotate-ipv6", s.mutation(s.handleInstanceIPv6Rotate))
