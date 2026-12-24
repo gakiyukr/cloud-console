@@ -1,201 +1,722 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
-import { useParams } from 'react-router-dom'
-import { toast } from '@heroui/react/toast'
-import { readError, readJson, toastDanger } from '@/lib/api-client'
-import { CaptchaWidget } from '@/components/captcha-widget'
+'use client'
 
-type PublicMachine = {
-  key: string
-  id: number
-  name: string
-  state?: string | null
-  publicIpAddress?: string | null
-  cooldownUntil?: number | null
-  ociTargetId?: number
+// 訪客分享頁：列出連結綁定機器的名稱、即時狀態與公網 IP，
+// 每台機器一個「一鍵換 IP」按鈕，進度以 SSE 串流顯示。
+// 換 IP 為 stop → start，約需 1–2 分鐘且期間服務中斷；冷卻由伺服端
+// 按「連結×機器」強制，前端另以 cooldownUntil 倒數主動停用按鈕。
+// 後台啟用人機驗證時，需先通過 Cap widget（PoW）才能觸發換 IP；
+// 兌換憑證為一次性，每次更換後 widget 會重置待重新驗證。
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import { Loader2, RefreshCw, ShieldCheck, Zap } from "lucide-react";
+import { toast } from "@heroui/react/toast";
+import Script from "next/script";
+import { Chip } from "@/components/chip";
+import { Button } from "@heroui/react/button";
+import { Card } from "@heroui/react/card";
+import { Modal } from "@heroui/react/modal";
+import { readDeploymentStream } from "@/lib/deployment-stream";
+import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { stateBadgeVariant, stateLabel } from "@/lib/machine-display";
+
+// SSE stage 代碼 → 訪客可讀標籤（與後端 rotatePublicIp 的進度對齊）
+const STAGE_LABELS: Record<string, string> = {
+  pre_check: "確認執行個體狀態",
+  stopping: "停止執行個體",
+  waiting_stopped: "等待執行個體停止",
+  starting: "啟動執行個體",
+  started: "執行個體已重新啟動",
+  waiting_ip: "等待新公網 IP",
+  completed: "換 IP 完成",
+  lookup: "查詢現有公網 IP",
+  delete: "釋放／停止舊 IP",
+  create: "配置／啟動新 IP",
+  retry: "重新嘗試配置",
+};
+
+// Cap widget 以 CDN 載入；內建翻譯不含 zh-TW，
+// 以 11 個 data-cap-i18n-* 屬性明確指定介面文字。
+const CAP_WIDGET_SRC = "https://cdn.jsdelivr.net/npm/cap-widget@latest";
+
+const CAP_WIDGET_I18N: Record<string, string> = {
+  "data-cap-i18n-initial-state": "確認你是真人",
+  "data-cap-i18n-verifying-label": "正在驗證…",
+  "data-cap-i18n-solved-label": "你是真人",
+  "data-cap-i18n-error-label": "出錯了，請重試",
+  "data-cap-i18n-troubleshooting-label": "疑難排解",
+  "data-cap-i18n-wasm-disabled": "啟用 WASM 以大幅加快驗證速度",
+  "data-cap-i18n-verify-aria-label": "點擊以驗證你是真人",
+  "data-cap-i18n-verifying-aria-label": "正在驗證，請稍候",
+  "data-cap-i18n-verified-aria-label": "已驗證",
+  "data-cap-i18n-required-label": "請先驗證你是真人",
+  "data-cap-i18n-error-aria-label": "發生錯誤，請重試",
+};
+
+interface CapWidgetBoxProps {
+  endpoint: string
+  siteKey: string
+  onSolve: (token: string) => void
+  onReset: () => void
 }
 
-type CaptchaProvider = { provider: string; name: string; endpoint?: string; siteKey: string }
-
-type PublicShare = {
-  link: { name: string; cooldownMinutes: number }
-  dailyUsage?: { limit: number; used: number } | null
-  captchaEnabled?: boolean
-  captchaProviders?: CaptchaProvider[]
-  machines: PublicMachine[]
-}
-
-type ShareJob = {
-  id: string
-  status: 'running' | 'success' | 'failure'
-  message?: string
-  publicIp?: string
-  error?: string
-}
-
-export default function ShareViewPage() {
-  const { token = '' } = useParams<{ token: string }>()
-  const [data, setData] = useState<PublicShare | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [captchaProvider, setCaptchaProvider] = useState('')
-  const [solvedCaptcha, setSolvedCaptcha] = useState<{ provider: string; token: string } | null>(null)
-
-  const load = useCallback(async () => {
-    const response = await fetch(`/api/share/${encodeURIComponent(token)}/machines`, { cache: 'no-store' })
-    if (response.status === 404) {
-      setError('找不到此分享連結，或連結已被停用。')
-      setData(null)
-      return
-    }
-    if (!response.ok) throw new Error(await readError(response))
-    setError('')
-    setData(await readJson<PublicShare>(response))
-  }, [token])
+// Cap widget 容器組件：掛載自訂元素，使用 stable ref 監聽事件，避免定時器刷新重置 widget
+const CapWidgetBox = memo(function CapWidgetBox({
+  endpoint,
+  siteKey,
+  onSolve,
+  onReset,
+}: CapWidgetBoxProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const onSolveRef = useRef(onSolve);
+  const onResetRef = useRef(onReset);
 
   useEffect(() => {
-    let cancelled = false
-    load()
-      .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : '載入失敗') })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [load])
+    onSolveRef.current = onSolve;
+    onResetRef.current = onReset;
+  }, [onSolve, onReset]);
 
-  async function rotate(machine: PublicMachine) {
-    if (busyKey) return
-    if (data?.captchaEnabled && !solvedCaptcha) {
-      toastDanger('請先完成人機驗證')
-      return
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+    host.innerHTML = "";
+
+    const widget = document.createElement("cap-widget");
+    const normalizedEndpoint = endpoint.replace(/\/+$/, "");
+    widget.setAttribute("endpoint", normalizedEndpoint);
+    widget.setAttribute("site-key", siteKey);
+    widget.setAttribute("sitekey", siteKey);
+    widget.setAttribute("data-cap-api-endpoint", `${normalizedEndpoint}/${siteKey}/`);
+
+    for (const [attribute, value] of Object.entries(CAP_WIDGET_I18N)) {
+      widget.setAttribute(attribute, value);
     }
-    setBusyKey(machine.key)
-    try {
-      const response = await fetch(`/api/share/${encodeURIComponent(token)}/rotate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-        machineKey: machine.key,
-        ...(machine.ociTargetId ? { ociTargetId: machine.ociTargetId } : {}),
-        ...(data?.captchaEnabled && solvedCaptcha ? {
-          captchaToken: solvedCaptcha.token, captchaProvider: solvedCaptcha.provider,
-        } : {}),
-      }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      const { jobId } = await readJson<{ jobId: string }>(response)
-      const deadline = Date.now() + 180_000
-      while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 2000))
-        const jobResp = await fetch(`/api/share/${encodeURIComponent(token)}/job/${encodeURIComponent(jobId)}`, { cache: 'no-store' })
-        if (!jobResp.ok) throw new Error(await readError(jobResp))
-        const job = await readJson<ShareJob>(jobResp)
-        if (job.status === 'success') {
-          toast.success(job.publicIp ? `已更換 IP：${job.publicIp}` : '已更換公網 IP')
-          setSolvedCaptcha(null)
-          await load()
-          return
-        }
-        if (job.status === 'failure') {
-          throw new Error(job.error || '更換 IP 失敗')
-        }
+    const handleSolve = (event: Event) => {
+      const token = (event as CustomEvent<{ token?: string }>).detail?.token;
+      if (token) onSolveRef.current(token);
+    };
+    const handleReset = () => {
+      onResetRef.current();
+    };
+
+    widget.addEventListener("solve", handleSolve);
+    widget.addEventListener("reset", handleReset);
+    widget.addEventListener("error", handleReset);
+    host.appendChild(widget);
+
+    return () => {
+      widget.removeEventListener("solve", handleSolve);
+      widget.removeEventListener("reset", handleReset);
+      widget.removeEventListener("error", handleReset);
+      widget.remove();
+    };
+  }, [endpoint, siteKey]);
+
+  return <div ref={containerRef} className="flex min-h-[56px] items-center justify-center" />;
+});
+
+// Cloudflare Turnstile widget 容器組件
+const TurnstileWidgetBox = memo(function TurnstileWidgetBox({
+  siteKey,
+  onSolve,
+  onReset,
+}: {
+  siteKey: string
+  onSolve: (token: string) => void
+  onReset: () => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
+  const onSolveRef = useRef(onSolve);
+  const onResetRef = useRef(onReset);
+
+  useEffect(() => {
+    onSolveRef.current = onSolve;
+    onResetRef.current = onReset;
+  }, [onSolve, onReset]);
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let cancelled = false;
+
+    const renderWidget = () => {
+      const turnstile = (window as unknown as { turnstile?: {
+        render: (container: HTMLElement, options: Record<string, unknown>) => string;
+        remove: (id: string) => void;
+      } }).turnstile;
+      if (!turnstile) return false;
+      if (cancelled) return true;
+      host.innerHTML = "";
+      try {
+        widgetIdRef.current = turnstile.render(host, {
+          sitekey: siteKey,
+          callback: (token: string) => onSolveRef.current(token),
+          "error-callback": () => onResetRef.current(),
+          "expired-callback": () => onResetRef.current(),
+        });
+      } catch {
+        // 渲染失敗略過
       }
-      throw new Error('更換 IP 逾時，請重新整理確認')
-    } catch (err) {
-      toastDanger(err instanceof Error ? err.message : '更換 IP 失敗')
-      setSolvedCaptcha(null)
-      await load().catch(() => undefined)
-    } finally {
-      setBusyKey(null)
+      return true;
+    };
+
+    if (!renderWidget()) {
+      timer = setInterval(() => {
+        if (renderWidget()) {
+          if (timer) clearInterval(timer);
+        }
+      }, 100);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+      if (widgetIdRef.current) {
+        try {
+          const turnstile = (window as unknown as { turnstile?: { remove: (id: string) => void } }).turnstile;
+          turnstile?.remove(widgetIdRef.current);
+        } catch {
+          // 略過
+        }
+        widgetIdRef.current = null;
+      }
+    };
+  }, [siteKey]);
+
+  return <div ref={containerRef} className="flex min-h-[65px] items-center justify-center" />;
+});
+
+// hCaptcha widget 容器組件
+const HcaptchaWidgetBox = memo(function HcaptchaWidgetBox({
+  siteKey,
+  onSolve,
+  onReset,
+}: {
+  siteKey: string
+  onSolve: (token: string) => void
+  onReset: () => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
+  const onSolveRef = useRef(onSolve);
+  const onResetRef = useRef(onReset);
+
+  useEffect(() => {
+    onSolveRef.current = onSolve;
+    onResetRef.current = onReset;
+  }, [onSolve, onReset]);
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let cancelled = false;
+
+    const renderWidget = () => {
+      const hcaptcha = (window as unknown as { hcaptcha?: {
+        render: (container: HTMLElement, options: Record<string, unknown>) => string;
+        reset: (id?: string) => void;
+      } }).hcaptcha;
+      if (!hcaptcha) return false;
+      if (cancelled) return true;
+      host.innerHTML = "";
+      try {
+        widgetIdRef.current = hcaptcha.render(host, {
+          sitekey: siteKey,
+          callback: (token: string) => onSolveRef.current(token),
+          "error-callback": () => onResetRef.current(),
+          "expired-callback": () => onResetRef.current(),
+        });
+      } catch {
+        // 渲染失敗略過
+      }
+      return true;
+    };
+
+    if (!renderWidget()) {
+      timer = setInterval(() => {
+        if (renderWidget()) {
+          if (timer) clearInterval(timer);
+        }
+      }, 100);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+      if (widgetIdRef.current) {
+        try {
+          const hcaptcha = (window as unknown as { hcaptcha?: { reset: (id?: string) => void } }).hcaptcha;
+          hcaptcha?.reset(widgetIdRef.current);
+        } catch {
+          // 略過
+        }
+        widgetIdRef.current = null;
+      }
+    };
+  }, [siteKey]);
+
+  return <div ref={containerRef} className="flex min-h-[78px] items-center justify-center" />;
+});
+
+// 連結失效（被刪除或停用）時的畫面：與頁面 404 一致的文案
+function LinkGone() {
+  return (
+    <div className="text-center">
+      <p className="text-5xl font-bold tracking-tight">404</p>
+      <p className="mt-3 text-sm text-muted">此分享連結不存在，或已被擁有者停用。</p>
+    </div>
+  );
+}
+
+function formatRemaining(ms: number) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+interface ShareMachine {
+  key: string
+  id: number | null
+  ociTargetId?: number
+  name: string
+  state: string | null
+  publicIpAddress: string | null
+  cooldownUntil: number | null
+}
+
+interface CaptchaProviderInfo {
+  provider: "cap" | "turnstile" | "hcaptcha"
+  name: string
+  endpoint?: string
+  siteKey: string
+}
+
+interface ProgressEntry {
+  time: string
+  message: string
+}
+
+export default function ShareView() {
+  const params = useParams<{ token: string }>()
+  const token = params.token || ""
+  const linkName = ""
+  const [machines, setMachines] = useState<ShareMachine[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [gone, setGone] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [progress, setProgress] = useState<ProgressEntry[]>([]);
+  // 機器 ID → 冷卻結束時間（epoch ms）；以每秒更新時鐘驅動倒數顯示
+  const [cooldowns, setCooldowns] = useState<Record<string, number | null>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // 人機驗證：後台開關 + 多渠道配置 + 目前選擇渠道與已解決憑證
+  const [captchaEnabled, setCaptchaEnabled] = useState(false);
+  const [captchaProviders, setCaptchaProviders] = useState<CaptchaProviderInfo[]>([]);
+  // 每日配額：limit=null 表示連結未啟用配額
+  const [dailyUsage, setDailyUsage] = useState<{ limit: number; used: number } | null>(null);
+  const [activeProviderId, setActiveProviderId] = useState<string>("cap");
+  const [solvedCaptcha, setSolvedCaptcha] = useState<{ provider: string; token: string } | null>(null);
+  // 換 IP 確認彈窗選取的目標機器；null 表示彈窗關閉
+  const [confirmTarget, setConfirmTarget] = useState<ShareMachine | null>(null);
+
+  const base = `/api/share/${encodeURIComponent(token)}`;
+
+  const loadMachines = useCallback(async () => {
+    const response = await fetch(`${base}/machines`);
+    if (response.status === 404) {
+      setGone(true);
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(await readError(response));
+    }
+    const payload = await readJson<{
+      machines?: ShareMachine[];
+      captchaEnabled?: boolean;
+      captchaProviders?: CaptchaProviderInfo[];
+      dailyUsage?: { limit: number; used: number } | null;
+    }>(response);
+    const rows = payload.machines || [];
+    setMachines(rows);
+    const providers = payload.captchaProviders || [];
+    const isCaptchaActive = Boolean(payload.captchaEnabled && providers.length > 0);
+    setCaptchaEnabled(isCaptchaActive);
+    setCaptchaProviders(providers);
+    setDailyUsage(
+      payload.dailyUsage && payload.dailyUsage.limit > 0
+        ? { limit: payload.dailyUsage.limit, used: payload.dailyUsage.used }
+        : null,
+    );
+    if (providers.length > 0) {
+      setActiveProviderId(current => (providers.some(p => p.provider === current) ? current : providers[0].provider));
+    }
+    setCooldowns(Object.fromEntries(rows.map(machine => [machine.key, machine.cooldownUntil])));
+  }, [base]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await loadMachines();
+      } catch {
+        if (!cancelled) toastDanger("載入機器狀態失敗，請重新整理頁面");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadMachines]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  /** 清空憑證狀態。 */
+  const resetWidget = useCallback(() => {
+    setSolvedCaptcha(null);
+  }, []);
+
+  async function refresh() {
+    try {
+      await loadMachines();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入機器狀態失敗");
     }
   }
 
-  if (loading) {
-    return <div className="grid min-h-dvh place-items-center"><Loader2 className="animate-spin" /></div>
+  function appendProgress(message: string) {
+    setProgress(previous => [
+      ...previous,
+      { time: new Date().toLocaleTimeString("zh-TW"), message },
+    ]);
   }
-  if (error || !data) {
+
+  async function rotateMachine(machine: ShareMachine, token?: string | null, provider?: string | null) {
+    if (pendingKey !== null) return;
+    if (captchaEnabled && !token) {
+      toastDanger("請先完成人機驗證");
+      return;
+    }
+    setPendingKey(machine.key);
+    setProgress([]);
+    try {
+      const response = await fetch(`${base}/rotate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(machine.ociTargetId != null ? { ociTargetId: machine.ociTargetId } : { machineId: machine.id }),
+          ...(captchaEnabled && token ? { captchaToken: token, captchaProvider: provider || "cap" } : {}),
+        }),
+      });
+      if (response.status === 429) {
+        const message = await readError(response);
+        if (message.includes("上限") && dailyUsage) {
+          setDailyUsage({ limit: dailyUsage.limit, used: dailyUsage.limit });
+        }
+        // 冷卻／配額：伺服端未消費憑證，保留現有驗證結果以便之後重試
+        throw new Error(message);
+      }
+      if (!response.ok) {
+        // 憑證無效或已使用等錯誤：狀態不明，重置 widget 以策安全
+        resetWidget();
+        throw new Error(await readError(response));
+      }
+      // 終態：result 為成功、error 為失敗；串流中斷或逾時一律視為失敗
+      const result = await readDeploymentStream(response, {
+        onProgress: appendProgress,
+        stageLabels: STAGE_LABELS,
+      });
+      toast.success(String(result.message || "公網 IP 已更換"));
+      if (typeof result.cooldownUntil === "number") {
+        const resultKey = typeof result.key === "string" ? result.key : machine.key;
+        setCooldowns(previous => ({ ...previous, [resultKey]: result.cooldownUntil as number }));
+      }
+      await loadMachines();
+      resetWidget();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "更換 IP 失敗");
+    } finally {
+      setPendingKey(null);
+    }
+  }
+
+  if (gone) {
     return (
-      <div className="grid min-h-dvh place-items-center p-6">
-        <div className="max-w-md rounded-xl border p-6 text-center">
-          <Link2 className="mx-auto text-default-400" />
-          <h1 className="mt-3 text-lg font-semibold">分享連結無法使用</h1>
-          <p className="mt-2 text-sm text-default-500">{error || '連結不存在。'}</p>
-        </div>
-      </div>
-    )
+      <main className="grid min-h-dvh place-items-center px-6 py-12">
+        <LinkGone />
+      </main>
+    );
   }
+
+  const activeProvider = captchaProviders.find(p => p.provider === activeProviderId) || captchaProviders[0];
 
   return (
-    <div className="min-h-dvh bg-default-50 px-4 py-10">
-      <div className="mx-auto grid max-w-3xl gap-5">
-        <div className="text-center">
-          <div className="mx-auto grid size-12 place-items-center rounded-xl bg-black text-white">
-            <ShieldCheck size={22} />
-          </div>
-          <h1 className="mt-3 text-xl font-semibold">{data.link.name}</h1>
-          <p className="mt-1 text-sm text-default-500">選擇機器即可更換公網 IP；冷卻 {data.link.cooldownMinutes} 分鐘。</p>
-          {data.dailyUsage && (
-            <p className="mt-1 text-xs text-default-500">
-              今日已使用 {data.dailyUsage.used} / {data.dailyUsage.limit} 次
-            </p>
-          )}
-          {data.captchaEnabled && (data.captchaProviders?.length ?? 0) > 0 && (
-            <div className="mt-4 rounded-xl border bg-white p-4">
-              {data.captchaProviders!.length > 1 && (
-                <div className="mb-2 flex flex-wrap justify-center gap-2 text-xs">
-                  {data.captchaProviders!.map(item => (
-                    <button key={item.provider} type="button"
-                      className={item.provider === (captchaProvider || data.captchaProviders![0].provider) ? 'font-semibold underline' : 'text-default-500'}
-                      onClick={() => { setCaptchaProvider(item.provider); setSolvedCaptcha(null) }}>
-                      {item.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <CaptchaWidget
-                provider={data.captchaProviders!.find(item => item.provider === (captchaProvider || data.captchaProviders![0].provider))!}
-                onSolve={token => setSolvedCaptcha({ provider: captchaProvider || data.captchaProviders![0].provider, token })}
-                onReset={() => setSolvedCaptcha(null)}
-              />
-              {solvedCaptcha && <p className="mt-1 text-center text-xs text-success-600">驗證完成</p>}
-            </div>
-          )}
-        </div>
+    <main className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6">
+      {captchaEnabled && captchaProviders.some(p => p.provider === "cap") ? (
+        <Script src={CAP_WIDGET_SRC} type="module" strategy="afterInteractive" />
+      ) : null}
+      {captchaEnabled && captchaProviders.some(p => p.provider === "turnstile") ? (
+        <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" />
+      ) : null}
+      {captchaEnabled && captchaProviders.some(p => p.provider === "hcaptcha") ? (
+        <Script src="https://js.hcaptcha.com/1/api.js?render=explicit" strategy="afterInteractive" />
+      ) : null}
 
-        <div className="grid gap-3">
-          {data.machines.length === 0 ? (
-            <div className="rounded-xl border bg-white p-6 text-center text-sm text-default-500 dark:bg-zinc-900">
-              此連結尚未綁定機器。
-            </div>
-          ) : data.machines.map(machine => {
-            const cooldown = machine.cooldownUntil && machine.cooldownUntil > Date.now()
-            const running = busyKey === machine.key
+      <div className="mb-8 text-center">
+        <h1 className="text-2xl font-bold tracking-tight">{linkName}</h1>
+        <p className="mt-2 text-sm text-muted">
+          更換公網 IP 期間服務會短暫中斷（AWS 為關機再開機，OCI 為重新指派臨時公網 IP）。
+        </p>
+        {dailyUsage ? (
+          <p className="mt-1 text-xs text-muted">
+            今日已更換 {dailyUsage.used} / {dailyUsage.limit} 次
+          </p>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-16 text-muted">
+          <Loader2 aria-hidden size={20} className="mr-2 animate-spin" />
+          載入中…
+        </div>
+      ) : machines.length === 0 ? (
+        <p className="py-16 text-center text-muted">此連結尚未綁定任何機器。</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {machines.map(machine => {
+            const cooldownUntil = cooldowns[machine.key] || null;
+            const remainingMs = cooldownUntil ? cooldownUntil - nowMs : 0;
+            const cooling = remainingMs > 0;
+            const running = machine.state === "running";
+            const busy = pendingKey !== null;
+            const quotaExhausted = dailyUsage !== null && dailyUsage.used >= dailyUsage.limit;
             return (
-              <div key={machine.key} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white p-4 dark:bg-zinc-900">
-                <div>
-                  <p className="font-medium">{machine.name}</p>
-                  <p className="text-xs text-default-500">
-                    {machine.state || '未知'} · {machine.publicIpAddress || '無公網 IP'}
-                  </p>
-                  {cooldown && (
-                    <p className="mt-1 text-xs text-warning">
-                      冷卻中，至 {new Date(machine.cooldownUntil!).toLocaleTimeString()}
-                    </p>
-                  )}
-                </div>
-                <button
-                  className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={running || Boolean(cooldown)}
-                  onClick={() => rotate(machine)}
-                >
-                  {running ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />}
-                  {running ? '更換中…' : '一鍵換 IP'}
-                </button>
-              </div>
-            )
+              <Card key={machine.key} className="min-w-0">
+                <Card.Content className="grid grid-cols-1 gap-3 p-6">
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="min-w-0 truncate text-base font-semibold" title={machine.name}>
+                      {machine.name}
+                    </h2>
+                    <Chip variant={stateBadgeVariant(machine.state)} size="sm">
+                      {stateLabel(machine.state)}
+                    </Chip>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="text-muted">公網 IP</span>
+                    {machine.publicIpAddress ? (
+                      <button
+                        type="button"
+                        title="點擊複製"
+                        className="font-mono text-xs underline-offset-4 hover:underline"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(machine.publicIpAddress!);
+                          toast.success("已複製公網 IP");
+                        }}
+                      >
+                        {machine.publicIpAddress}
+                      </button>
+                    ) : (
+                      <span className="font-mono text-xs text-muted">—</span>
+                    )}
+                  </div>
+                  <div className="border-t pt-3">
+                    <Button
+                      className="w-full"
+                      isDisabled={!running || busy || cooling || quotaExhausted}
+                      onPress={() => {
+                        setSolvedCaptcha(null);
+                        setConfirmTarget(machine);
+                      }}
+                    >
+                      {pendingKey === machine.key ? (
+                        <>
+                          <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />
+                          換 IP 執行中…
+                        </>
+                      ) : quotaExhausted ? (
+                        "今日額度已用完"
+                      ) : cooling ? (
+                        `冷卻中 ${formatRemaining(remainingMs)}`
+                      ) : (
+                        <>
+                          <Zap aria-hidden size={16} className="mr-2" />
+                          一鍵換 IP
+                        </>
+                      )}
+                    </Button>
+                    {quotaExhausted ? (
+                      <p className="mt-2 text-center text-xs text-muted">
+                        今日額度已用完（{dailyUsage!.limit} 次），請明天再試
+                      </p>
+                    ) : !running && !cooling ? (
+                      <p className="mt-2 text-center text-xs text-muted">
+                        機器須處於運行中狀態才能更換 IP
+                      </p>
+                    ) : null}
+                  </div>
+                </Card.Content>
+              </Card>
+            );
           })}
         </div>
-        <p className="text-center text-xs text-default-400">Cloud Console · 公開分享頁</p>
-      </div>
-    </div>
-  )
+      )}
+
+      {pendingKey !== null || progress.length > 0 ? (
+        <Card className="mt-6">
+          <Card.Content className="grid grid-cols-1 gap-3 p-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">執行進度</h3>
+              <Button variant="ghost" size="sm" aria-label="重新整理狀態" isDisabled={pendingKey !== null} onPress={refresh}>
+                <RefreshCw aria-hidden size={14} className="mr-1" />
+                重新整理
+              </Button>
+            </div>
+            <div className="max-h-48 overflow-y-auto rounded-md border divide-y text-xs">
+              {progress.length === 0 ? (
+                <p className="px-3 py-2 text-muted">正在建立連線…</p>
+              ) : (
+                progress.map((entry, index) => (
+                  <div key={index} className="flex gap-3 px-3 py-2">
+                    <span className="shrink-0 text-muted tabular-nums">{entry.time}</span>
+                    <span>{entry.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card.Content>
+        </Card>
+      ) : null}
+
+      {/* 換 IP 確認與人機驗證彈窗 */}
+      <Modal.Root
+        isOpen={confirmTarget !== null}
+        onOpenChange={open => {
+          if (!open) {
+            setConfirmTarget(null);
+            setSolvedCaptcha(null);
+          }
+        }}
+      >
+        <Modal.Backdrop>
+          <Modal.Container size="md" placement="center">
+            <Modal.Dialog>
+              <Modal.Header>
+                <Modal.Heading>確認更換公網 IP</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className="grid gap-3">
+                <p className="text-sm">
+                  確定要為機器{" "}
+                  <span className="font-semibold text-foreground">
+                    {confirmTarget?.name}
+                  </span>{" "}
+                  更換公網 IP 嗎？
+                </p>
+                <p className="text-xs text-muted">
+                  {confirmTarget?.ociTargetId != null
+                    ? "OCI 會釋放目前的臨時公網 IP 並重新指派新的臨時 IP，期間連線會短暫中斷（不重新開機）。"
+                    : "更換公網 IP 會將機器關機後重新開機，約需 1–2 分鐘，期間連線將會短暫中斷。"}
+                </p>
+                {captchaEnabled && captchaProviders.length > 0 ? (
+                  <div className="mt-2 rounded-lg border bg-surface-subtle p-4">
+                    <div className="mb-3 flex items-center justify-between border-b pb-2">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <ShieldCheck aria-hidden size={16} className="text-primary" />
+                        <span>人機驗證</span>
+                      </div>
+                      {captchaProviders.length > 1 ? (
+                        <div className="flex items-center gap-1 text-xs">
+                          {captchaProviders.map((item, index) => {
+                            const isActive = activeProvider?.provider === item.provider;
+                            return (
+                              <span key={item.provider} className="inline-flex items-center">
+                                {index > 0 ? <span className="mx-1.5 text-muted">|</span> : null}
+                                <button
+                                  type="button"
+                                  className={`cursor-pointer transition-colors hover:text-foreground ${
+                                    isActive
+                                      ? "font-bold text-foreground underline underline-offset-4"
+                                      : "text-muted"
+                                  }`}
+                                  onClick={() => {
+                                    if (activeProviderId !== item.provider) {
+                                      setActiveProviderId(item.provider);
+                                      setSolvedCaptcha(null);
+                                    }
+                                  }}
+                                >
+                                  {item.name}
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex min-h-[75px] items-center justify-center">
+                      {activeProvider?.provider === "cap" && activeProvider.endpoint ? (
+                        <CapWidgetBox
+                          endpoint={activeProvider.endpoint}
+                          siteKey={activeProvider.siteKey}
+                          onSolve={token => setSolvedCaptcha({ provider: "cap", token })}
+                          onReset={resetWidget}
+                        />
+                      ) : activeProvider?.provider === "turnstile" ? (
+                        <TurnstileWidgetBox
+                          siteKey={activeProvider.siteKey}
+                          onSolve={token => setSolvedCaptcha({ provider: "turnstile", token })}
+                          onReset={resetWidget}
+                        />
+                      ) : activeProvider?.provider === "hcaptcha" ? (
+                        <HcaptchaWidgetBox
+                          siteKey={activeProvider.siteKey}
+                          onSolve={token => setSolvedCaptcha({ provider: "hcaptcha", token })}
+                          onReset={resetWidget}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </Modal.Body>
+              <Modal.Footer>
+                <Button
+                  variant="secondary"
+                  onPress={() => {
+                    setConfirmTarget(null);
+                    setSolvedCaptcha(null);
+                  }}
+                >
+                  取消
+                </Button>
+                <Button
+                  variant="primary"
+                  isDisabled={captchaEnabled && !solvedCaptcha}
+                  onPress={() => {
+                    if (captchaEnabled && !solvedCaptcha) return;
+                    const target = confirmTarget;
+                    const captcha = solvedCaptcha;
+                    setConfirmTarget(null);
+                    setSolvedCaptcha(null);
+                    if (target) {
+                      void rotateMachine(target, captcha?.token, captcha?.provider);
+                    }
+                  }}
+                >
+                  <Zap aria-hidden size={16} className="mr-2" />
+                  確定更換
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal.Root>
+    </main>
+  );
 }

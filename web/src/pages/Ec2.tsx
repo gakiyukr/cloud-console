@@ -70,10 +70,7 @@ export default function Ec2OverviewPage() {
             platform="ec2"
             emptyText="清單中還沒有 EC2 機器。"
             onRefresh={refresh}
-            actions={{
-              onStart: actions.onStart, onStop: actions.onStop,
-              onReboot: actions.onReboot, onTerminate: actions.onTerminate,
-            }}
+            actions={actions}
           />
         </Card.Content>
       </Card>

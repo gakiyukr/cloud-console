@@ -1,91 +1,1223 @@
-import { useCallback, useEffect, useState } from 'react'
-import { KeyRound, Loader2, Plus, Trash2 } from 'lucide-react'
-import { Button } from '@heroui/react/button'
-import { Card } from '@heroui/react/card'
-import { toast } from '@heroui/react/toast'
-import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+'use client'
 
-type SSHKey = { id: number; label: string; publicKey: string; createdAt: string }
+// 設定：SSH 公鑰庫（部署登入用）、DDNS（Cloudflare）與人機驗證（Cap）。
+import { useCallback, useEffect, useState } from "react";
+import { Activity, Cloud, KeyRound, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { toast } from "@heroui/react/toast";
+import { Chip } from "@/components/chip";
+import { Button } from "@heroui/react/button";
+import { Card } from "@heroui/react/card";
+import { Input } from "@heroui/react/input";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { AccountSecurityPanel } from "@/components/account-security-panel";
+import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { CustomSelect } from "@/components/ui/select";
+
+// 尾段自由文字（email、主機名等）作為備註顯示
+function keyComment(publicKey: string) {
+  const parts = publicKey.trim().split(/\s+/);
+  return parts.length > 2 ? parts.slice(2).join(" ") : "";
+}
+
+// D1 datetime('now') 為 UTC 且無時區標記，補成 ISO 格式再轉本地時間
+function formatCreatedAt(value: string) {
+  if (!value) return "—";
+  const date = new Date(`${value.replace(" ", "T")}Z`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-TW");
+}
+
+
 
 export default function SettingsPage() {
-  const [keys, setKeys] = useState<SSHKey[]>([])
-  const [loading, setLoading] = useState(true)
-  const [form, setForm] = useState({ label: '', publicKey: '' })
-  const [saving, setSaving] = useState(false)
+  const [keys, setKeys] = useState<SshPublicKeyOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [keyForm, setKeyForm] = useState({ label: "", publicKey: "" });
 
-  const load = useCallback(async () => {
-    const response = await apiFetch('/api/ssh-keys')
-    if (!response.ok) throw new Error(await readError(response))
-    const payload = await readJson<{ keys: SSHKey[] }>(response)
-    setKeys(payload.keys ?? [])
-  }, [])
+  // ── DDNS（Cloudflare）：多域名＋前綴綁定 ─────────────────
+  interface DdnsDomain {
+    id: number
+    zoneName: string
+    zoneId: string
+    tokenHint: string
+    createdAt: string
+  }
+  interface DdnsBinding {
+    id: number
+    domainId: number
+    zoneName: string
+    prefix: string
+    fqdn: string
+    machineId: number
+    machineName: string
+    machineInstanceId: string
+    recordId: string | null
+  }
+  interface DdnsMachineOption {
+    id: number
+    name: string
+    instanceId: string
+    isWavelength: boolean
+    platform: string
+  }
+  const [ddnsDomains, setDdnsDomains] = useState<DdnsDomain[]>([]);
+  const [ddnsBindings, setDdnsBindings] = useState<DdnsBinding[]>([]);
+  const [ddnsMachines, setDdnsMachines] = useState<DdnsMachineOption[]>([]);
+  const [ddnsLoading, setDdnsLoading] = useState(true);
+  const [ddnsDomainForm, setDdnsDomainForm] = useState({ token: "", zoneName: "" });
+  const [ddnsDomainSaving, setDdnsDomainSaving] = useState(false);
+  const [ddnsBindingForm, setDdnsBindingForm] = useState({ domainId: "", prefix: "", machineId: "" });
+  const [ddnsBindingSaving, setDdnsBindingSaving] = useState(false);
+  const [ddnsRemovingId, setDdnsRemovingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    load().catch(error => toastDanger(error instanceof Error ? error.message : '載入 SSH 公鑰失敗')).finally(() => setLoading(false))
-  }, [load])
+  // ── 人機驗證（多渠道備援：Cap、Turnstile、hCaptcha） ────
+  interface CaptchaProviderState {
+    provider: "cap" | "turnstile" | "hcaptcha"
+    name: string
+    enabled: boolean
+    configured: boolean
+    endpoint: string
+    siteKey: string
+    secretHint: string | null
+    source: string | null
+  }
 
-  async function addKey() {
-    setSaving(true)
+  const [captchaGlobalEnabled, setCaptchaGlobalEnabled] = useState(false);
+  const [captchaProviders, setCaptchaProviders] = useState<CaptchaProviderState[]>([]);
+  const [activeCaptchaTab, setActiveCaptchaTab] = useState<"cap" | "turnstile" | "hcaptcha">("cap");
+  const [providerForms, setProviderForms] = useState<Record<string, { endpoint: string; siteKey: string; secret: string; enabled: boolean }>>({
+    cap: { endpoint: "", siteKey: "", secret: "", enabled: true },
+    turnstile: { endpoint: "", siteKey: "", secret: "", enabled: true },
+    hcaptcha: { endpoint: "", siteKey: "", secret: "", enabled: true },
+  });
+  const [savingProvider, setSavingProvider] = useState<string | null>(null);
+  const [captchaToggling, setCaptchaToggling] = useState(false);
+  const [captchaLoading, setCaptchaLoading] = useState(true);
+
+  // ── API 出口代理池（HTTP / HTTPS / SOCKS5）────────────────
+  interface ProxyItem {
+    id: number
+    name: string
+    protocol: "http" | "https" | "socks5"
+    host: string
+    port: number
+    username: string
+    passwordHint: string | null
+  }
+
+  interface ProxyTestResult {
+    ok: boolean
+    latencyMs?: number
+    exitIp?: string
+    error?: string
+  }
+
+  const [proxies, setProxies] = useState<ProxyItem[]>([]);
+  const [proxyLoading, setProxyLoading] = useState(true);
+  const [proxySaving, setProxySaving] = useState(false);
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyDeleting, setProxyDeleting] = useState<number | null>(null);
+  const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
+  const [proxyFormOpen, setProxyFormOpen] = useState(false);
+  const [editingProxyId, setEditingProxyId] = useState<number | null>(null);
+  const [proxyForm, setProxyForm] = useState({
+    name: "",
+    protocol: "http" as "http" | "https" | "socks5",
+    host: "",
+    port: 7890 as number | string,
+    username: "",
+    password: "",
+  });
+
+  const loadCaptcha = useCallback(async () => {
     try {
-      const response = await apiFetch('/api/ssh-keys', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success('SSH 公鑰已新增')
-      setForm({ label: '', publicKey: '' })
-      await load()
-    } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '新增失敗')
+      const response = await apiFetch("/api/captcha-settings");
+      if (!response.ok) return;
+      const payload = await readJson<{
+        enabled?: boolean
+        providers?: CaptchaProviderState[]
+      }>(response);
+      setCaptchaGlobalEnabled(Boolean(payload.enabled));
+      if (payload.providers) {
+        setCaptchaProviders(payload.providers);
+        setProviderForms(previous => {
+          const next = { ...previous };
+          for (const item of payload.providers || []) {
+            next[item.provider] = {
+              endpoint: item.endpoint || previous[item.provider]?.endpoint || "",
+              siteKey: item.siteKey || previous[item.provider]?.siteKey || "",
+              secret: "",
+              enabled: Boolean(item.enabled),
+            };
+          }
+          return next;
+        });
+      }
+    } catch {
+      // 讀取失敗不影響其他設定
     } finally {
-      setSaving(false)
+      setCaptchaLoading(false);
+    }
+  }, []);
+
+  async function saveProviderConfig(providerId: string) {
+    const form = providerForms[providerId];
+    if (!form) return;
+    setSavingProvider(providerId);
+    try {
+      const response = await apiFetch("/api/captcha-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: providerId,
+          enabled: form.enabled,
+          endpoint: form.endpoint.trim(),
+          siteKey: form.siteKey.trim(),
+          secret: form.secret.trim(),
+        }),
+      });
+      const payload = await readJson<{ message?: string }>(response);
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success(payload.message || "設定已儲存");
+      setProviderForms(previous => ({
+        ...previous,
+        [providerId]: { ...previous[providerId], secret: "" },
+      }));
+      await loadCaptcha();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "儲存設定失敗");
+    } finally {
+      setSavingProvider(null);
     }
   }
 
-  async function removeKey(key: SSHKey) {
-    if (!window.confirm(`確定刪除公鑰 ${key.label}？`)) return
+  async function removeProviderConfig(providerId: string) {
+    if (!window.confirm(`確定移除 ${providerId} 設定？`)) return;
+    setSavingProvider(providerId);
     try {
-      const response = await apiFetch(`/api/ssh-keys/${key.id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success('已刪除')
-      await load()
+      const response = await apiFetch(`/api/captcha-settings?provider=${encodeURIComponent(providerId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success("設定已移除");
+      await loadCaptcha();
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '刪除失敗')
+      toastDanger(error instanceof Error ? error.message : "移除設定失敗");
+    } finally {
+      setSavingProvider(null);
+    }
+  }
+
+  async function toggleGlobalCaptcha() {
+    if (captchaToggling) return;
+    setCaptchaToggling(true);
+    try {
+      const response = await apiFetch("/api/share-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ captchaEnabled: !captchaGlobalEnabled }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success(captchaGlobalEnabled ? "分享頁人機驗證已停用" : "分享頁人機驗證已啟用");
+      await loadCaptcha();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "更新人機驗證開關失敗");
+    } finally {
+      setCaptchaToggling(false);
+    }
+  }
+
+  const loadDdns = useCallback(async () => {
+    setDdnsLoading(true);
+    try {
+      const [bindingsRes, machinesRes] = await Promise.all([
+        apiFetch("/api/ddns/bindings"),
+        apiFetch("/api/machines?platform=ec2"),
+      ]);
+      if (bindingsRes.ok) {
+        const payload = await readJson<{ bindings?: DdnsBinding[]; domains?: DdnsDomain[] }>(bindingsRes);
+        setDdnsDomains(payload.domains || []);
+        setDdnsBindings(payload.bindings || []);
+      }
+      if (machinesRes.ok) {
+        const rows = await readJson<DdnsMachineOption[]>(machinesRes);
+        setDdnsMachines((rows || []).filter(m => !m.isWavelength && m.platform === "ec2"));
+      }
+    } catch {
+      // 讀取失敗不影響其他設定
+    } finally {
+      setDdnsLoading(false);
+    }
+  }, []);
+
+  async function addDdnsDomain() {
+    setDdnsDomainSaving(true);
+    try {
+      const response = await apiFetch("/api/ddns/domains", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: ddnsDomainForm.token.trim(),
+          zoneName: ddnsDomainForm.zoneName.trim(),
+        }),
+      });
+      const payload = await readJson<{ message?: string }>(response);
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success(payload.message || "域名已新增");
+      setDdnsDomainForm({ token: "", zoneName: "" });
+      await loadDdns();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "新增域名失敗");
+    } finally {
+      setDdnsDomainSaving(false);
+    }
+  }
+
+  async function removeDdnsDomain(domain: DdnsDomain) {
+    if (!window.confirm(`確定移除域名「${domain.zoneName}」？其前綴綁定會一併清除（Cloudflare 記錄保留）。`)) return;
+    setDdnsRemovingId(`domain-${domain.id}`);
+    try {
+      const response = await apiFetch(`/api/ddns/domains/${domain.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success("域名已移除");
+      await loadDdns();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "移除域名失敗");
+    } finally {
+      setDdnsRemovingId(null);
+    }
+  }
+
+  async function addDdnsBinding() {
+    setDdnsBindingSaving(true);
+    try {
+      const response = await apiFetch("/api/ddns/bindings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domainId: Number(ddnsBindingForm.domainId),
+          prefix: ddnsBindingForm.prefix.trim().toLowerCase(),
+          machineId: Number(ddnsBindingForm.machineId),
+        }),
+      });
+      const payload = await readJson<{ message?: string }>(response);
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success(payload.message || "前綴已綁定");
+      setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" });
+      await loadDdns();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "綁定前綴失敗");
+    } finally {
+      setDdnsBindingSaving(false);
+    }
+  }
+
+  async function removeDdnsBinding(binding: DdnsBinding) {
+    if (!window.confirm(`確定移除綁定「${binding.fqdn}」？Cloudflare 記錄會保留。`)) return;
+    setDdnsRemovingId(`binding-${binding.id}`);
+    try {
+      const response = await apiFetch(`/api/ddns/bindings/${binding.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success("綁定已移除");
+      await loadDdns();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "移除綁定失敗");
+    } finally {
+      setDdnsRemovingId(null);
+    }
+  }
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await apiFetch("/api/ssh-keys");
+      if (!response.ok) throw new Error("載入公鑰清單失敗");
+      const payload = await readJson<{ keys?: SshPublicKeyOption[] }>(response);
+      setKeys(payload.keys || []);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入公鑰清單失敗");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadProxies = useCallback(async () => {
+    setProxyLoading(true);
+    try {
+      const response = await apiFetch("/api/proxies");
+      if (!response.ok) return;
+      const payload = await readJson<{ proxies?: ProxyItem[] }>(response);
+      setProxies(payload.proxies || []);
+    } catch {
+      // 讀取失敗不阻礙主流程
+    } finally {
+      setProxyLoading(false);
+    }
+  }, []);
+
+  function openNewProxy() {
+    setEditingProxyId(null);
+    setProxyForm({ name: "", protocol: "http", host: "", port: 7890, username: "", password: "" });
+    setProxyTestResult(null);
+    setProxyFormOpen(true);
+  }
+
+  function openEditProxy(item: ProxyItem) {
+    setEditingProxyId(item.id);
+    setProxyForm({
+      name: item.name,
+      protocol: item.protocol,
+      host: item.host,
+      port: item.port,
+      username: item.username ?? "",
+      password: "",
+    });
+    setProxyTestResult(null);
+    setProxyFormOpen(true);
+  }
+
+  async function saveProxy() {
+    setProxySaving(true);
+    try {
+      const portNum = Number(proxyForm.port);
+      if (!proxyForm.name.trim()) {
+        throw new Error("請輸入代理名稱");
+      }
+      if (!proxyForm.host.trim()) {
+        throw new Error("請輸入代理伺服器地址（Host）");
+      }
+      if (Number.isNaN(portNum) || portNum < 1 || portNum > 65535) {
+        throw new Error("代理端口必須介於 1 到 65535 之間");
+      }
+      const response = await apiFetch(editingProxyId ? `/api/proxies/${editingProxyId}` : "/api/proxies", {
+        method: editingProxyId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: proxyForm.name.trim(),
+          protocol: proxyForm.protocol,
+          host: proxyForm.host.trim(),
+          port: portNum,
+          username: proxyForm.username.trim(),
+          password: proxyForm.password,
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ message?: string }>(response);
+      toast.success(payload.message || (editingProxyId ? "代理已更新" : "代理已新增"));
+      setProxyFormOpen(false);
+      await loadProxies();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "儲存代理失敗");
+    } finally {
+      setProxySaving(false);
+    }
+  }
+
+  async function testProxy() {
+    setProxyTesting(true);
+    setProxyTestResult(null);
+    try {
+      const portNum = Number(proxyForm.port);
+      if (!proxyForm.host.trim()) {
+        throw new Error("請輸入代理伺服器地址（Host）");
+      }
+      if (Number.isNaN(portNum) || portNum < 1 || portNum > 65535) {
+        throw new Error("代理端口必須介於 1 到 65535 之間");
+      }
+      // 編輯已存代理且密碼留空時，由伺服端取原密碼並帶入當前表單欄位測試；其餘直接用表單值
+      const useStored = editingProxyId !== null && !proxyForm.password;
+      const response = await apiFetch(useStored ? `/api/proxies/${editingProxyId}/test` : "/api/proxies/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          protocol: proxyForm.protocol,
+          host: proxyForm.host.trim(),
+          port: portNum,
+          username: (proxyForm.username ?? "").trim(),
+          ...(useStored ? {} : { password: proxyForm.password }),
+        }),
+      });
+      const data = await readJson<ProxyTestResult>(response);
+      setProxyTestResult(data);
+      if (data.ok) {
+        toast.success(`連線成功！出口 IP: ${data.exitIp}${data.latencyMs != null ? ` (${data.latencyMs}ms)` : ""}`);
+      } else {
+        toastDanger(data.error || "連線測試失敗");
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "代理測試出錯";
+      setProxyTestResult({ ok: false, error: msg });
+      toastDanger(msg);
+    } finally {
+      setProxyTesting(false);
+    }
+  }
+
+  async function deleteProxy(item: ProxyItem) {
+    if (!window.confirm(`確定刪除代理「${item.name}」？綁定此代理的帳號會改回直連。`)) return;
+    setProxyDeleting(item.id);
+    try {
+      const response = await apiFetch(`/api/proxies/${item.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success("代理已刪除");
+      if (editingProxyId === item.id) setProxyFormOpen(false);
+      await loadProxies();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "刪除代理失敗");
+    } finally {
+      setProxyDeleting(null);
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      await loadData();
+      if (cancelled) return;
+      await loadDdns();
+      await loadCaptcha();
+      await loadProxies();
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadData, loadDdns, loadCaptcha, loadProxies]);
+
+  async function addKey() {
+    setSaving(true);
+    try {
+      const response = await apiFetch("/api/ssh-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: keyForm.label, publicKey: keyForm.publicKey.trim() }),
+      });
+      if (!response.ok) {
+        throw new Error(await readError(response));
+      }
+      toast.success("SSH 公鑰已新增");
+      setKeyForm({ label: "", publicKey: "" });
+      await loadData();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "新增 SSH 公鑰失敗");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeKey(key: SshPublicKeyOption) {
+    // 刪除是不可逆操作，需先取得使用者明確確認。
+    if (!window.confirm(`確定刪除公鑰「${key.label}」？已部署的執行個體不受影響。`)) {
+      return;
+    }
+    try {
+      const response = await apiFetch(`/api/ssh-keys/${key.id}`, { method: "DELETE" });
+      if (!response.ok) {
+        throw new Error(await readError(response));
+      }
+      toast.success("SSH 公鑰已刪除");
+      await loadData();
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "刪除 SSH 公鑰失敗");
     }
   }
 
   return (
-    <div className="grid gap-5">
+    <div className="flex w-full flex-col gap-8">
       <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold"><KeyRound size={20} /> 設定</h1>
-        <p className="mt-1 text-sm text-default-500">建機時可選用的 SSH 公鑰庫。</p>
+        <h2 className="text-2xl font-bold tracking-tight">設定</h2>
+        <p className="text-sm text-muted">管理 SSO、SSH 公鑰、DDNS（Cloudflare）與人機驗證設定</p>
       </div>
-      <Card><Card.Content className="grid gap-3 p-4">
-        <h2 className="text-base font-semibold">新增 SSH 公鑰</h2>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
-          <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={form.label} onChange={e => setForm({ ...form, label: e.target.value })} />
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">公鑰內容</span>
-          <textarea rows={4} placeholder="ssh-ed25519 AAAA..." className="rounded-lg border border-default-200 bg-transparent px-3 py-2 font-mono text-xs" value={form.publicKey} onChange={e => setForm({ ...form, publicKey: e.target.value })} />
-        </label>
-        <div><Button size="sm" isDisabled={saving || !form.label || !form.publicKey} onPress={addKey}><Plus size={16} /> 新增</Button></div>
-      </Card.Content></Card>
 
-      <Card><Card.Content className="p-4">
-        <h2 className="mb-3 text-base font-semibold">公鑰（{keys.length}／50）</h2>
-        {loading ? <p className="text-sm text-default-500">載入中…</p> : keys.length === 0 ? <p className="text-sm text-default-500">尚未新增公鑰。</p> : (
-          <div className="grid gap-3">
+      <AccountSecurityPanel />
+
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound aria-hidden size={20} />
+          <h3 className="text-lg font-semibold">機器登入公鑰</h3>
+        </div>
+
+        <Card>
+          <Card.Content className="grid gap-4 p-6">
+            <div>
+              <h4 className="text-base font-semibold">新增公鑰</h4>
+              <p className="text-sm text-muted">
+                金鑰儲存於 D1 並可在部署時重複選用；部署後以 root 登入且停用密碼認證。
+              </p>
+            </div>
+            <div className="grid gap-2">
+              <label htmlFor="ssh-key-label" className="text-sm font-medium">名稱</label>
+              <Input
+                id="ssh-key-label"
+                placeholder="例如： MacBook Pro"
+                value={keyForm.label}
+                onChange={event => setKeyForm(previous => ({ ...previous, label: event.target.value }))}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="ssh-key-value" className="text-sm font-medium">公鑰內容</Label>
+              <Textarea
+                id="ssh-key-value"
+                className="min-h-28 font-mono text-xs"
+                placeholder="ssh-ed25519 AAAA... user@host"
+                value={keyForm.publicKey}
+                onChange={event => setKeyForm(previous => ({ ...previous, publicKey: event.target.value }))}
+              />
+              <p className="text-xs text-muted">支援 ssh-ed25519、ssh-rsa、ECDSA 與 FIDO2 金鑰，最多 10 行。</p>
+            </div>
+            <div className="flex justify-end border-t pt-4">
+              <Button isDisabled={saving || !keyForm.label || !keyForm.publicKey} onPress={addKey}>
+                {saving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+                新增
+              </Button>
+            </div>
+          </Card.Content>
+        </Card>
+
+        {loading ? (
+          <div className="flex py-8 text-sm text-muted">
+            <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />載入中...
+          </div>
+        ) : keys.length === 0 ? (
+          <div className="border-y py-10 text-center text-sm text-muted">尚未新增任何公鑰</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {keys.map(key => (
-              <div key={key.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-default-200 p-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{key.label}</p>
-                  <p className="mt-1 break-all font-mono text-xs text-default-500">{key.publicKey}</p>
-                </div>
-                <Button size="sm" variant="danger" onPress={() => removeKey(key)}><Trash2 size={14} /></Button>
-              </div>
+              <Card key={key.id}>
+                <Card.Content className="grid gap-3 p-6">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h4 className="text-base font-semibold">{key.label}</h4>
+                      <p className="truncate font-mono text-xs text-muted">{key.publicKey}</p>
+                    </div>
+                    <Chip variant="secondary">{sshKeyTypeLabel(key.publicKey)}</Chip>
+                  </div>
+                  <div className="flex flex-col gap-1 text-xs text-muted">
+                    {keyComment(key.publicKey) ? <span>備註：{keyComment(key.publicKey)}</span> : null}
+                    <span>加入時間：{formatCreatedAt(key.createdAt)}</span>
+                  </div>
+                  <div className="flex justify-end border-t pt-3">
+                    <Button variant="ghost" aria-label="刪除公鑰" onPress={() => removeKey(key)}>
+                      <Trash2 aria-hidden size={16} />
+                    </Button>
+                  </div>
+                </Card.Content>
+              </Card>
             ))}
           </div>
         )}
-      </Card.Content></Card>
+      </section>
+
+      {/* DDNS（Cloudflare）：多域名＋前綴綁定 */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud aria-hidden size={20} />
+            <h3 className="text-lg font-semibold">DDNS（Cloudflare）</h3>
+            <Chip variant={ddnsDomains.length > 0 ? "primary" : "soft"} size="sm">
+              {ddnsDomains.length} 個域名
+            </Chip>
+          </div>
+        </div>
+
+        <Card>
+          <Card.Content className="grid gap-4 p-6">
+            <p className="text-sm text-muted">
+              先新增域名（各自 Cloudflare API Token），再以「前綴 → 機器」綁定主機名。
+              每次換 IP／開關機會自動更新對應的 DNS A 記錄（DNS-only、TTL 60）。
+              一台機器可綁多個前綴；同一域名下相同前綴只能指向一台機器。
+            </p>
+
+            {/* 新增域名 */}
+            <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4">
+              <h4 className="text-base font-semibold">新增域名</h4>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="ddns-zone" className="text-sm font-medium">Zone 名稱</Label>
+                  <Input
+                    id="ddns-zone"
+                    placeholder="例如： example.com"
+                    value={ddnsDomainForm.zoneName}
+                    onChange={event => setDdnsDomainForm(previous => ({ ...previous, zoneName: event.target.value }))}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="ddns-token" className="text-sm font-medium">API Token</Label>
+                  <Input
+                    id="ddns-token"
+                    type="password"
+                    placeholder="Cloudflare API Token（Zone.DNS Edit）"
+                    value={ddnsDomainForm.token}
+                    onChange={event => setDdnsDomainForm(previous => ({ ...previous, token: event.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  isDisabled={ddnsDomainSaving || !ddnsDomainForm.token || !ddnsDomainForm.zoneName}
+                  onPress={addDdnsDomain}
+                >
+                  {ddnsDomainSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+                  驗證並新增
+                </Button>
+              </div>
+            </div>
+
+            {/* 域名清單 */}
+            {ddnsLoading ? (
+              <div className="flex py-6 text-sm text-muted">
+                <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />載入中...
+              </div>
+            ) : ddnsDomains.length === 0 ? (
+              <div className="border-y py-8 text-center text-sm text-muted">尚未新增任何域名</div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {ddnsDomains.map(domain => (
+                  <Card key={domain.id}>
+                    <Card.Content className="grid gap-2 p-5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="truncate text-base font-semibold">{domain.zoneName}</h4>
+                          <p className="text-xs text-muted">Token ····{domain.tokenHint}</p>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label="移除域名"
+                          isDisabled={ddnsRemovingId === `domain-${domain.id}`}
+                          onPress={() => removeDdnsDomain(domain)}
+                        >
+                          {ddnsRemovingId === `domain-${domain.id}`
+                            ? <Loader2 aria-hidden size={16} className="animate-spin" />
+                            : <Trash2 aria-hidden size={16} />}
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted">
+                        綁定數：{ddnsBindings.filter(b => b.domainId === domain.id).length}
+                      </p>
+                    </Card.Content>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </Card.Content>
+        </Card>
+
+        <Card>
+          <Card.Content className="grid gap-4 p-6">
+            <h4 className="text-base font-semibold">前綴綁定</h4>
+            <p className="text-sm text-muted">
+              完整主機名 = 前綴 + 所選域名。綁定後會立即同步一次 DNS。
+            </p>
+            <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4 md:grid-cols-3">
+              <div className="grid gap-2">
+                <Label className="text-sm font-medium">域名</Label>
+                <CustomSelect
+                  value={ddnsBindingForm.domainId}
+                  onChange={value => setDdnsBindingForm(previous => ({ ...previous, domainId: value }))}
+                  placeholder="選擇域名"
+                  options={ddnsDomains.map(domain => ({
+                    value: String(domain.id),
+                    label: domain.zoneName,
+                  }))}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ddns-prefix" className="text-sm font-medium">前綴</Label>
+                <Input
+                  id="ddns-prefix"
+                  placeholder="例如： mybox 或 api.prod"
+                  value={ddnsBindingForm.prefix}
+                  onChange={event => setDdnsBindingForm(previous => ({ ...previous, prefix: event.target.value }))}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label className="text-sm font-medium">機器（EC2）</Label>
+                <CustomSelect
+                  value={ddnsBindingForm.machineId}
+                  onChange={value => setDdnsBindingForm(previous => ({ ...previous, machineId: value }))}
+                  placeholder="選擇機器"
+                  options={ddnsMachines.map(machine => ({
+                    value: String(machine.id),
+                    label: `${machine.name || machine.instanceId}（${machine.instanceId}）`,
+                  }))}
+                />
+              </div>
+            </div>
+            {ddnsBindingForm.domainId && ddnsBindingForm.prefix.trim() ? (
+              <p className="text-xs text-muted">
+                將建立：
+                <span className="font-mono">
+                  {ddnsBindingForm.prefix.trim().toLowerCase()}.
+                  {ddnsDomains.find(d => String(d.id) === ddnsBindingForm.domainId)?.zoneName || "…"}
+                </span>
+              </p>
+            ) : null}
+            <div className="flex justify-end">
+              <Button
+                isDisabled={
+                  ddnsBindingSaving ||
+                  !ddnsBindingForm.domainId ||
+                  !ddnsBindingForm.prefix.trim() ||
+                  !ddnsBindingForm.machineId
+                }
+                onPress={addDdnsBinding}
+              >
+                {ddnsBindingSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+                綁定並同步
+              </Button>
+            </div>
+
+            {ddnsBindings.length === 0 ? (
+              <div className="border-y py-8 text-center text-sm text-muted">尚未建立任何前綴綁定</div>
+            ) : (
+              <div className="overflow-x-auto rounded-md border">
+                <table className="w-full text-sm">
+                  <thead className="bg-surface-subtle text-left text-xs text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">主機名</th>
+                      <th className="px-3 py-2 font-medium">機器</th>
+                      <th className="px-3 py-2 font-medium text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {ddnsBindings.map(binding => (
+                      <tr key={binding.id}>
+                        <td className="px-3 py-2 font-mono text-xs">{binding.fqdn}</td>
+                        <td className="px-3 py-2 text-xs">
+                          {binding.machineName || binding.machineInstanceId}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label="移除綁定"
+                            isDisabled={ddnsRemovingId === `binding-${binding.id}`}
+                            onPress={() => removeDdnsBinding(binding)}
+                          >
+                            {ddnsRemovingId === `binding-${binding.id}`
+                              ? <Loader2 aria-hidden size={16} className="animate-spin" />
+                              : <Trash2 aria-hidden size={16} />}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card.Content>
+        </Card>
+      </section>
+
+      {/* 人機驗證（多渠道備援：Cap、Cloudflare Turnstile、hCaptcha） */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck aria-hidden size={20} />
+          <h3 className="text-lg font-semibold">人機驗證（多渠道備援）</h3>
+          <Chip variant={captchaGlobalEnabled ? "primary" : "soft"}>
+            {captchaGlobalEnabled ? "已啟用" : "未啟用"}
+          </Chip>
+        </div>
+        <Card>
+          <Card.Content className="grid gap-4 p-6">
+            <p className="text-sm text-muted">
+              啟用後分享頁訪客須通過人機驗證才能換 IP。支援同時配置 Cap、Cloudflare Turnstile 與 hCaptcha 作為備援；若訪客端某服務異常，可於彈窗一鍵切換渠道。
+            </p>
+
+            {/* 全域開關操作列 */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-divider bg-surface-subtle p-3">
+              <div className="space-y-0.5">
+                <Label htmlFor="captcha-global-switch" className="text-sm font-medium cursor-pointer">
+                  分享頁人機驗證總閘門
+                </Label>
+                <p className="text-xs text-muted">
+                  {captchaProviders.filter(p => p.configured && p.enabled).length > 0
+                    ? `已啟用備援渠道（${captchaProviders.filter(p => p.configured && p.enabled).map(p => p.name).join("、")}）`
+                    : "目前無已啟用且配置完成的渠道"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {captchaToggling ? <Loader2 aria-hidden size={16} className="animate-spin text-muted" /> : null}
+                <Switch
+                  id="captcha-global-switch"
+                  checked={captchaGlobalEnabled}
+                  disabled={captchaToggling || (!captchaGlobalEnabled && captchaProviders.filter(p => p.configured && p.enabled).length === 0)}
+                  onCheckedChange={() => void toggleGlobalCaptcha()}
+                />
+              </div>
+            </div>
+
+            {/* 渠道切換分頁 */}
+            <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+              {[
+                { id: "cap", label: "Cap (trycap.dev)" },
+                { id: "turnstile", label: "Cloudflare Turnstile" },
+                { id: "hcaptcha", label: "hCaptcha" },
+              ].map(tab => {
+                const current = captchaProviders.find(p => p.provider === tab.id);
+                const isSelected = activeCaptchaTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveCaptchaTab(tab.id as "cap" | "turnstile" | "hcaptcha")}
+                    className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                      isSelected
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "bg-surface-subtle hover:bg-surface text-muted hover:text-foreground"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {current ? (
+                      <span className={`inline-block h-2 w-2 rounded-full ${
+                        current.configured && current.enabled
+                          ? (isSelected ? "bg-white" : "bg-success")
+                          : current.configured
+                          ? (isSelected ? "bg-white/60" : "bg-warning")
+                          : (isSelected ? "bg-white/40" : "bg-danger")
+                      }`} />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 當前選定渠道設定表單 */}
+            {captchaLoading ? (
+              <p className="text-sm text-muted">載入中…</p>
+            ) : (() => {
+              const current = captchaProviders.find(p => p.provider === activeCaptchaTab);
+              const form = providerForms[activeCaptchaTab] || { endpoint: "", siteKey: "", secret: "", enabled: true };
+              const isSaving = savingProvider === activeCaptchaTab;
+              return (
+                <div className="grid gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <Switch
+                        id={`captcha-enable-${activeCaptchaTab}`}
+                        checked={form.enabled}
+                        onCheckedChange={checked => setProviderForms(prev => ({
+                          ...prev,
+                          [activeCaptchaTab]: { ...prev[activeCaptchaTab], enabled: checked }
+                        }))}
+                      />
+                      <Label htmlFor={`captcha-enable-${activeCaptchaTab}`} className="text-sm font-medium cursor-pointer">
+                        啟用 {current?.name || activeCaptchaTab} 渠道
+                      </Label>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs">
+                      <span>狀態：</span>
+                      <Chip variant={current?.configured ? "primary" : "soft"}>
+                        {current?.configured ? (current.enabled ? "已配置且啟用" : "已配置但未啟用") : "未配置"}
+                      </Chip>
+                    </div>
+                  </div>
+
+                  {current?.configured ? (
+                    <div className="grid gap-2 rounded-lg border bg-surface-subtle p-3 text-xs text-muted">
+                      {activeCaptchaTab === "cap" && current.endpoint ? (
+                        <div>實例網址：<span className="font-mono text-foreground">{current.endpoint}</span></div>
+                      ) : null}
+                      <div>Site Key：<span className="font-mono text-foreground">{current.siteKey}</span></div>
+                      <div>Secret Key：<span className="font-mono text-foreground">{current.secretHint}</span> {current.source ? `（來源：${current.source === "db" ? "後臺設定" : "環境變量"}）` : ""}</div>
+                    </div>
+                  ) : null}
+
+                  <div className="grid gap-3">
+                    {activeCaptchaTab === "cap" ? (
+                      <div className="grid gap-1.5">
+                        <label className="text-xs font-medium">實例地址（Endpoint URL）</label>
+                        <Input
+                          type="url"
+                          placeholder="例如：https://cap.example.com"
+                          value={form.endpoint}
+                          onChange={e => setProviderForms(prev => ({
+                            ...prev,
+                            cap: { ...prev.cap, endpoint: e.target.value }
+                          }))}
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="grid gap-1.5">
+                      <label className="text-xs font-medium">站點公鑰（Site Key）</label>
+                      <Input
+                        placeholder={activeCaptchaTab === "turnstile" ? "例如：0x4AAAAAA..." : activeCaptchaTab === "hcaptcha" ? "例如：10000000-ffff-ffff-ffff-000000000001" : "例如：k_site_..."}
+                        value={form.siteKey}
+                        onChange={e => setProviderForms(prev => ({
+                          ...prev,
+                          [activeCaptchaTab]: { ...prev[activeCaptchaTab], siteKey: e.target.value }
+                        }))}
+                      />
+                    </div>
+
+                    <div className="grid gap-1.5">
+                      <label className="text-xs font-medium">
+                        驗證私鑰（Secret Key）{current?.secretHint ? "（選填，留空即保留目前密鑰）" : ""}
+                      </label>
+                      <Input
+                        type="password"
+                        placeholder={current?.secretHint ? "留空即保留現有密鑰" : "Secret Key"}
+                        value={form.secret}
+                        onChange={e => setProviderForms(prev => ({
+                          ...prev,
+                          [activeCaptchaTab]: { ...prev[activeCaptchaTab], secret: e.target.value }
+                        }))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between border-t pt-3">
+                    {current?.source === "db" ? (
+                      <Button
+                        variant="danger"
+                        isDisabled={isSaving}
+                        onPress={() => removeProviderConfig(activeCaptchaTab)}
+                      >
+                        {isSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Trash2 aria-hidden size={16} className="mr-2" />}
+                        移除設定
+                      </Button>
+                    ) : <span />}
+
+                    <Button
+                      isDisabled={
+                        isSaving ||
+                        (activeCaptchaTab === "cap" && !form.endpoint) ||
+                        !form.siteKey ||
+                        (!form.secret && !current?.secretHint)
+                      }
+                      onPress={() => saveProviderConfig(activeCaptchaTab)}
+                    >
+                      {isSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : null}
+                      儲存 {current?.name || activeCaptchaTab} 設定
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card.Content>
+        </Card>
+      </section>
+
+      {/* 出口代理池（HTTP / HTTPS / SOCKS5） */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity aria-hidden size={20} />
+            <h3 className="text-lg font-semibold">出口代理池（HTTP / HTTPS / SOCKS5）</h3>
+            <Chip variant={proxies.length > 0 ? "primary" : "soft"} size="sm">
+              {proxies.length} 個節點
+            </Chip>
+          </div>
+          <Button size="sm" onPress={openNewProxy}>
+            <Plus aria-hidden size={16} />
+            新增代理
+          </Button>
+        </div>
+
+        <Card>
+          <Card.Content className="grid gap-4 p-6">
+            <p className="text-sm text-muted">
+              建立代理節點後，可到「帳號管理」為個別 AWS／OCI 帳號綁定出口代理——該帳號的所有 API
+              呼叫（EC2／Lightsail／OCI／DDNS）將改由代理出口連線。未綁定的帳號維持直連。
+            </p>
+
+            {proxyFormOpen ? (
+              <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-base font-semibold">
+                    {editingProxyId ? "編輯代理" : "新增代理"}
+                  </h4>
+                  <Button variant="ghost" size="sm" onPress={() => setProxyFormOpen(false)}>取消</Button>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="proxy-name" className="text-sm font-medium">代理名稱</Label>
+                  <Input
+                    id="proxy-name"
+                    placeholder="例如： 家寬出口 / 機房 SOCKS5"
+                    value={proxyForm.name}
+                    onChange={event => setProxyForm(previous => ({ ...previous, name: event.target.value }))}
+                  />
+                </div>
+                <div className="grid gap-4 md:grid-cols-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="proxy-protocol" className="text-sm font-medium">協定</Label>
+                    <CustomSelect
+                      value={proxyForm.protocol}
+                      onChange={value => setProxyForm(previous => ({ ...previous, protocol: value as "http" | "https" | "socks5" }))}
+                      options={[
+                        { value: "http", label: "HTTP" },
+                        { value: "https", label: "HTTPS" },
+                        { value: "socks5", label: "SOCKS5" },
+                      ]}
+                    />
+                  </div>
+                  <div className="grid gap-2 md:col-span-2">
+                    <Label htmlFor="proxy-host" className="text-sm font-medium">伺服器地址（Host）</Label>
+                    <Input
+                      id="proxy-host"
+                      placeholder="例如：127.0.0.1 或 proxy.example.com"
+                      value={proxyForm.host}
+                      onChange={event => setProxyForm(previous => ({ ...previous, host: event.target.value }))}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="proxy-port" className="text-sm font-medium">端口</Label>
+                    <Input
+                      id="proxy-port"
+                      inputMode="numeric"
+                      value={String(proxyForm.port)}
+                      onChange={event => setProxyForm(previous => ({ ...previous, port: event.target.value }))}
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="grid gap-2">
+                    <Label htmlFor="proxy-username" className="text-sm font-medium">帳號（選填）</Label>
+                    <Input
+                      id="proxy-username"
+                      autoComplete="off"
+                      value={proxyForm.username}
+                      onChange={event => setProxyForm(previous => ({ ...previous, username: event.target.value }))}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="proxy-password" className="text-sm font-medium">
+                      密碼（選填）{editingProxyId ? "（留空即保留原密碼）" : ""}
+                    </Label>
+                    <Input
+                      id="proxy-password"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder={editingProxyId ? "留空即保留目前密碼" : "無驗證可留空"}
+                      value={proxyForm.password}
+                      onChange={event => setProxyForm(previous => ({ ...previous, password: event.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                {proxyTestResult ? (
+                  <div
+                    className={`rounded-lg border p-3 text-sm ${
+                      proxyTestResult.ok
+                        ? "border-success/40 bg-success/10 text-foreground"
+                        : "border-danger/40 bg-danger/10 text-foreground"
+                    }`}
+                  >
+                    {proxyTestResult.ok ? (
+                      <>
+                        連線測試成功 — 出口 IP:{" "}
+                        <span className="font-mono font-bold">{proxyTestResult.exitIp}</span>
+                        {proxyTestResult.latencyMs != null ? ` · 延遲: ${proxyTestResult.latencyMs} ms` : ""}
+                      </>
+                    ) : (
+                      <>連線測試失敗：{proxyTestResult.error || "連線逾時或代理拒絕連線"}</>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="secondary"
+                    isDisabled={proxyTesting || !proxyForm.host}
+                    onPress={testProxy}
+                  >
+                    {proxyTesting ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Activity aria-hidden size={16} className="mr-2" />}
+                    測試連線
+                  </Button>
+                  <Button isDisabled={proxySaving || !proxyForm.host || !proxyForm.name} onPress={saveProxy}>
+                    {proxySaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : null}
+                    {editingProxyId ? "儲存變更" : "新增代理"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {proxyLoading ? (
+              <div className="flex py-8 text-sm text-muted">
+                <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />載入中...
+              </div>
+            ) : proxies.length === 0 ? (
+              <div className="border-y py-10 text-center text-sm text-muted">
+                代理池是空的。新增代理節點後即可在帳號管理綁定。
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {proxies.map(item => (
+                  <Card key={item.id}>
+                    <Card.Content className="grid gap-3 p-6">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="truncate text-base font-semibold">{item.name}</h4>
+                          <p className="truncate font-mono text-xs text-muted">
+                            {item.protocol}://{item.host}:{item.port}
+                          </p>
+                        </div>
+                        <Chip variant="secondary" size="sm">{item.protocol.toUpperCase()}</Chip>
+                      </div>
+                      <div className="flex flex-col gap-1 text-xs text-muted">
+                        <span>帳號：{item.username || "（無驗證）"}</span>
+                        <span>密碼：{item.passwordHint ? `····${item.passwordHint}` : "（未設）"}</span>
+                      </div>
+                      <div className="flex justify-end gap-1 border-t pt-3">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          isDisabled={proxyTesting}
+                          onPress={() => openEditProxy(item)}
+                        >
+                          編輯
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          isDisabled={proxyTesting || proxyDeleting === item.id}
+                          onPress={() => {
+                            // 列表直接測試：由伺服端取原密碼
+                            setProxyTesting(true);
+                            void (async () => {
+                              try {
+                                const response = await apiFetch(`/api/proxies/${item.id}/test`, { method: "POST" });
+                                const data = await readJson<ProxyTestResult>(response);
+                                setProxyTestResult(data);
+                                if (data.ok) {
+                                  toast.success(`連線成功！出口 IP: ${data.exitIp}${data.latencyMs != null ? ` (${data.latencyMs}ms)` : ""}`);
+                                } else {
+                                  toastDanger(data.error || "連線測試失敗");
+                                }
+                              } catch (error) {
+                                toastDanger(error instanceof Error ? error.message : "代理測試出錯");
+                              } finally {
+                                setProxyTesting(false);
+                              }
+                            })();
+                          }}
+                        >
+                          {proxyTesting ? <Loader2 aria-hidden size={16} className="animate-spin" /> : "測試"}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label="刪除代理"
+                          isDisabled={proxyDeleting === item.id}
+                          onPress={() => deleteProxy(item)}
+                        >
+                          {proxyDeleting === item.id ? <Loader2 aria-hidden size={16} className="animate-spin" /> : <Trash2 aria-hidden size={16} />}
+                        </Button>
+                      </div>
+                    </Card.Content>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </Card.Content>
+        </Card>
+      </section>
     </div>
-  )
+  );
 }

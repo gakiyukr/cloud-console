@@ -366,12 +366,7 @@ export default function LightsailOverviewPage() {
             platform="lightsail"
             emptyText="清單中還沒有 Lightsail 機器。"
             onRefresh={refresh}
-            actions={{
-              onStart: actions.onStart, onStop: actions.onStop,
-              onReboot: actions.onReboot, onTerminate: actions.onTerminate,
-              onOpenFirewall: actions.onOpenFirewall,
-              onManageFirewall: openFirewallManager,
-            }}
+            actions={{ ...actions, onManageFirewall: openFirewallManager }}
           />
         </Card.Content>
       </Card>

@@ -1,376 +1,726 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, Loader2, RefreshCw } from 'lucide-react'
-import { Button } from '@heroui/react/button'
-import { Card } from '@heroui/react/card'
-import { toast } from '@heroui/react/toast'
-import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+'use client'
 
-type Account = { id: number; name: string; region: string }
-type Region = { region: string; status?: string; isHomeRegion?: boolean }
-type Instance = { id: string; displayName: string; region?: string }
-type Vnic = { vnicId: string; displayName: string; publicIp: string; privateIpId: string | null }
-type Series = { time: string[]; inbound: number[]; outbound: number[] }
-type Summary = { inbound: number; outbound: number; vnicCount?: number }
-type CostItem = {
-  service: string; description: string; skuName: string; compartmentName: string
-  region: string; date: string; cost: number; quantity: number; currency: string; unit: string
-}
-type CostResult = { items: CostItem[]; totalCost: number; currency: string; total: number }
-type LimitRow = {
-  serviceName: string; name: string; description: string; scopeType: string
-  availabilityDomain: string; value: number; used: number | null; available: number | null
-}
-type LimitsResult = { rows: LimitRow[]; services: string[]; warnings: string[] }
+// OCI 監控：流量（Monitoring）、成本（Usage API）與配額（Limits）查詢。
+// 流量以時間序列表格與純 CSS 長條呈現，不引入圖表庫。
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, RefreshCw } from "lucide-react";
+import { Button } from "@heroui/react/button";
+import { Card } from "@heroui/react/card";
+import { Input } from "@heroui/react/input";
+import { Chip } from "@/components/chip";
+import { NoSsr } from "@/components/no-ssr";
+import { Table } from "@/components/table-lazy";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { ociRegionLabel } from "@/lib/oci-regions";
+import { CustomSelect } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
 
-function toGB(bytes: number) {
-  return `${(bytes / (1 << 30)).toFixed(2)} GB`
+interface OciAccountOption {
+  id: number
+  name: string
+  region: string
 }
 
-function money(value: number, currency: string) {
-  return `${(Number.isFinite(value) ? value : 0).toFixed(2)} ${currency || 'USD'}`
+interface InstanceOption {
+  id: string
+  displayName: string
+  region?: string
 }
 
-function dateInput(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+interface SubscribedRegionOption {
+  region: string
+  isHomeRegion: boolean
+  status: string
 }
 
-function localInput(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+interface VnicOption {
+  vnicId: string
+  displayName: string
+  publicIp: string
+  hostname: string
 }
 
-function buildPolyline(values: number[], max: number, width: number, height: number) {
-  if (values.length === 0) return ''
-  return values.map((value, index) => {
-    const x = values.length === 1 ? width / 2 : (index / (values.length - 1)) * width
-    const y = height - (max > 0 ? (value / max) * height : 0)
-    return `${x.toFixed(2)},${y.toFixed(2)}`
-  }).join(' ')
+interface TrafficPoints {
+  time: string[]
+  inbound: number[]
+  outbound: number[]
+}
+
+interface CostItem {
+  service: string
+  description: string
+  skuName: string
+  compartmentName: string
+  region: string
+  date: string
+  cost: number
+  quantity: number
+  currency: string
+  unit: string
+}
+
+interface LimitRow {
+  serviceName: string
+  name: string
+  description: string
+  scopeType: string
+  availabilityDomain: string
+  value: number
+  used: number | null
+  available: number | null
+}
+
+const REPORT_TYPES = [
+  { value: "COST_BY_SERVICE", label: "按服務" },
+  { value: "COST_BY_COMPARTMENT", label: "按區間" },
+  { value: "COST_BY_SERVICE_AND_SKU", label: "按服務 + SKU" },
+  { value: "MONTHLY_COST", label: "月度費用" },
+];
+
+/** bytes 人性化（B/KB/MB/GB/TB）。 */
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  return `${size >= 100 ? size.toFixed(0) : size.toFixed(2)} ${units[index]}`;
+}
+
+function formatMoney(value: number, currency: string): string {
+  return `${Number.isFinite(value) ? value.toFixed(2) : "0.00"} ${currency || ""}`.trim();
+}
+
+/** datetime-local 值 → ISO 字串（本地時區）。 */
+function toIso(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function defaultRangeStart(): string {
+  const date = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function defaultRangeEnd(): string {
+  const date = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export default function ObservabilityPage() {
-  const now = useMemo(() => new Date(), [])
-  const [accounts, setAccounts] = useState<Account[]>([])
-  const [accountId, setAccountId] = useState('')
-  const [regions, setRegions] = useState<Region[]>([])
-  const [region, setRegion] = useState('')
-  const [instances, setInstances] = useState<Instance[]>([])
-  const [instanceId, setInstanceId] = useState('')
-  const [vnics, setVnics] = useState<Vnic[]>([])
-  const [vnicId, setVnicId] = useState('')
-  const [start, setStart] = useState(localInput(new Date(now.getTime() - 24 * 3600 * 1000)))
-  const [end, setEnd] = useState(localInput(now))
-  const [interval, setIntervalValue] = useState('5m')
-  const [series, setSeries] = useState<Series | null>(null)
-  const [summary, setSummary] = useState<Summary | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [accounts, setAccounts] = useState<OciAccountOption[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [region, setRegion] = useState("");
+
+  // 流量
+  const [instances, setInstances] = useState<InstanceOption[]>([]);
+  const [instanceId, setInstanceId] = useState("");
+  // 選定執行個體所在區域：VNIC／流量查詢必須打該區域端點
+  const [instanceRegion, setInstanceRegion] = useState("");
+  const [vnics, setVnics] = useState<VnicOption[]>([]);
+  const [vnicId, setVnicId] = useState("");
+  const [trafficStart, setTrafficStart] = useState(defaultRangeStart());
+  const [trafficEnd, setTrafficEnd] = useState(defaultRangeEnd());
+  const [trafficInterval, setTrafficInterval] = useState("5m");
+  const [traffic, setTraffic] = useState<TrafficPoints | null>(null);
+  const [trafficLoading, setTrafficLoading] = useState(false);
+  const [monthly, setMonthly] = useState<{ inbound: number, outbound: number, warnings?: string[] } | null>(null);
+  const [monthlyLoading, setMonthlyLoading] = useState(false);
+  const [monthlyYear, setMonthlyYear] = useState(String(new Date().getFullYear()));
+  const [monthlyMonth, setMonthlyMonth] = useState(String(new Date().getMonth() + 1));
+
+  // 成本
   const [costStart, setCostStart] = useState(() => {
-    const today = new Date()
-    return dateInput(new Date(today.getFullYear(), today.getMonth(), 1))
-  })
-  const [costEnd, setCostEnd] = useState(() => dateInput(new Date()))
-  const [costGranularity, setCostGranularity] = useState('DAILY')
-  const [costReportType, setCostReportType] = useState('COST_BY_SERVICE')
-  const [cost, setCost] = useState<CostResult | null>(null)
-  const [costLoading, setCostLoading] = useState(false)
-  const [limitService, setLimitService] = useState('compute')
-  const [limits, setLimits] = useState<LimitsResult | null>(null)
-  const [limitsLoading, setLimitsLoading] = useState(false)
-  const [limitsFilter, setLimitsFilter] = useState('')
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [costEnd, setCostEnd] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  const [costGranularity, setCostGranularity] = useState("DAILY");
+  const [costReportType, setCostReportType] = useState("COST_BY_SERVICE");
+  const [cost, setCost] = useState<{ items: CostItem[], totalCost: number, currency: string, total: number } | null>(null);
+  const [costLoading, setCostLoading] = useState(false);
+
+  // 配額
+  const [limitService, setLimitService] = useState("compute");
+  // 配額為區域層級：多區域帳號必須指定查詢區域
+  const [subscribedRegions, setSubscribedRegions] = useState<SubscribedRegionOption[]>([]);
+  const [limitsRegion, setLimitsRegion] = useState("");
+  const [limitServices, setLimitServices] = useState<string[]>([]);
+  const [limits, setLimits] = useState<{ rows: LimitRow[], services: string[], warnings: string[] } | null>(null);
+  const [limitsLoading, setLimitsLoading] = useState(false);
+  const [limitsFilter, setLimitsFilter] = useState("");
+
+  const loadAccounts = useCallback(async () => {
+    try {
+      const response = await apiFetch("/api/oci-accounts");
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
+      setAccounts(payload.accounts);
+      return payload.accounts;
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入 OCI 帳號失敗");
+      return [];
+    }
+  }, []);
+
+  const loadRegions = useCallback(async (targetAccountId: string, fallbackRegion: string) => {
+    if (!targetAccountId) {
+      setSubscribedRegions([]);
+      return "";
+    }
+    try {
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      if (!response.ok) {
+        setSubscribedRegions([]);
+        return fallbackRegion;
+      }
+      const payload = await readJson<{ regions?: SubscribedRegionOption[] }>(response);
+      const raw = payload.regions || [];
+      const ready = raw.filter(item => item.status === "READY");
+      const list = ready.length > 0 ? ready : raw;
+      setSubscribedRegions(list);
+      return list.find(item => item.isHomeRegion)?.region || list[0]?.region || fallbackRegion;
+    } catch {
+      setSubscribedRegions([]);
+      return fallbackRegion;
+    }
+  }, []);
+
+  const loadVnics = useCallback(async (targetAccountId: string, targetInstanceId: string, targetRegion: string) => {
+    if (!targetAccountId || !targetInstanceId) return;
+    try {
+      const query = new URLSearchParams({ instance_id: targetInstanceId });
+      if (targetRegion) query.set("region", targetRegion);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/vnics?${query.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ items: VnicOption[], region: string }>(response);
+      setVnics(payload.items);
+      setVnicId(payload.items[0]?.vnicId || "");
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入 VNIC 失敗");
+    }
+  }, []);
+
+  const loadInstances = useCallback(async (targetAccountId: string) => {
+    if (!targetAccountId) return;
+    try {
+      const response = await apiFetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ instances: InstanceOption[], region: string }>(response);
+      setInstances(payload.instances);
+      setRegion(payload.region || "");
+      const first = payload.instances[0];
+      const firstInstanceId = first?.id || "";
+      const firstRegion = first?.region || "";
+      setInstanceId(firstInstanceId);
+      setInstanceRegion(firstRegion);
+      setVnics([]);
+      setVnicId("");
+      setTraffic(null);
+      setMonthly(null);
+      if (firstInstanceId) {
+        await loadVnics(targetAccountId, firstInstanceId, firstRegion);
+      }
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入執行個體失敗");
+    }
+  }, [loadVnics]);
 
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      const response = await apiFetch('/api/oci-accounts')
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ accounts: Account[] }>(response)
-      if (cancelled) return
-      setAccounts(payload.accounts ?? [])
-      if ((payload.accounts ?? []).length > 0) setAccountId(String(payload.accounts[0].id))
-    })().catch(error => { if (!cancelled) toastDanger(error instanceof Error ? error.message : '載入 OCI 帳號失敗') })
-    return () => { cancelled = true }
-  }, [])
+    void (async () => {
+      const loaded = await loadAccounts();
+      if (loaded.length > 0) {
+        const first = String(loaded[0].id);
+        const fallbackRegion = loaded[0].region || "";
+        setAccountId(first);
+        const homeRegion = await loadRegions(first, fallbackRegion);
+        setLimitsRegion(homeRegion);
+        await loadInstances(first);
+      }
+    })();
+  }, [loadAccounts, loadRegions, loadInstances]);
 
-  const loadRegions = useCallback(async (targetAccountId: string) => {
-    if (!targetAccountId) { setRegions([]); return }
-    const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(targetAccountId)}/regions`)
-    if (!response.ok) return
-    const payload = await readJson<{ regions?: Region[] }>(response)
-    const list = (payload.regions ?? []).filter(item => !item.status || item.status === 'READY')
-    setRegions(list)
-    if (list.length > 0) setRegion(list[0].region)
-  }, [])
+  async function handleAccountChange(value: string) {
+    setAccountId(value);
+    setTraffic(null);
+    setMonthly(null);
+    setCost(null);
+    setLimits(null);
+    const fallbackRegion = accounts.find(account => String(account.id) === value)?.region || "";
+    const homeRegion = await loadRegions(value, fallbackRegion);
+    setLimitsRegion(homeRegion);
+    await loadInstances(value);
+  }
 
-  const loadInstances = useCallback(async (targetAccountId: string, targetRegion: string) => {
-    if (!targetAccountId || !targetRegion) { setInstances([]); return }
-    const response = await apiFetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}&region=${encodeURIComponent(targetRegion)}`)
-    if (!response.ok) throw new Error(await readError(response))
-    const payload = await readJson<{ instances: Instance[] }>(response)
-    setInstances(payload.instances ?? [])
-    if ((payload.instances ?? []).length > 0) setInstanceId(payload.instances[0].id)
-  }, [])
-
-  const loadVnics = useCallback(async (targetAccountId: string, targetRegion: string, targetInstanceId: string) => {
-    if (!targetAccountId || !targetRegion || !targetInstanceId) { setVnics([]); return }
-    const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(targetAccountId)}/vnics?instance_id=${encodeURIComponent(targetInstanceId)}&region=${encodeURIComponent(targetRegion)}`)
-    if (!response.ok) throw new Error(await readError(response))
-    const payload = await readJson<{ items: Vnic[] }>(response)
-    setVnics(payload.items ?? [])
-    if ((payload.items ?? []).length > 0) setVnicId(payload.items[0].vnicId)
-    else setVnicId('')
-  }, [])
-
-  useEffect(() => { loadRegions(accountId).catch(error => toastDanger(String(error))) }, [accountId, loadRegions])
-  useEffect(() => { loadInstances(accountId, region).catch(error => toastDanger(String(error))) }, [accountId, region, loadInstances])
-  useEffect(() => { loadVnics(accountId, region, instanceId).catch(error => toastDanger(String(error))) }, [accountId, region, instanceId, loadVnics])
-
-  async function query() {
-    if (!accountId || !vnicId) { toastDanger('請先選擇 VNIC'); return }
-    setLoading(true)
+  async function queryTraffic() {
+    if (!accountId || !vnicId) {
+      toastDanger("請先選擇執行個體與 VNIC");
+      return;
+    }
+    const start = toIso(trafficStart);
+    const end = toIso(trafficEnd);
+    if (!start || !end) {
+      toastDanger("時間格式不正確");
+      return;
+    }
+    setTrafficLoading(true);
     try {
-      const startISO = new Date(start).toISOString()
-      const endISO = new Date(end).toISOString()
-      const queryString = new URLSearchParams({
-        region, vnic_id: vnicId, start: startISO, end: endISO, interval,
-      })
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/traffic?${queryString.toString()}`)
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ points: Series }>(response)
-      setSeries(payload.points)
-      const target = new Date(endISO)
-      const summaryResp = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/traffic/summary?region=${encodeURIComponent(region)}&vnic_id=${encodeURIComponent(vnicId)}&year=${target.getFullYear()}&month=${target.getMonth() + 1}`)
-      if (!summaryResp.ok) throw new Error(await readError(summaryResp))
-      setSummary(await readJson<Summary>(summaryResp))
+      const query = new URLSearchParams({
+        vnic_id: vnicId,
+        start,
+        end,
+        interval: trafficInterval,
+      });
+      if (instanceRegion) query.set("region", instanceRegion);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/traffic?${query.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ points: TrafficPoints }>(response);
+      setTraffic(payload.points);
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '查詢流量失敗')
+      toastDanger(error instanceof Error ? error.message : "查詢流量失敗");
     } finally {
-      setLoading(false)
+      setTrafficLoading(false);
+    }
+  }
+
+  async function queryMonthly() {
+    if (!accountId) return;
+    setMonthlyLoading(true);
+    try {
+      const query = new URLSearchParams({
+        year: monthlyYear,
+        month: monthlyMonth,
+      });
+      if (vnicId) query.set("vnic_id", vnicId);
+      if (instanceRegion) query.set("region", instanceRegion);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/traffic/summary?${query.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ inbound: number, outbound: number, warnings?: string[] }>(response);
+      setMonthly(payload);
+      for (const warning of payload.warnings || []) {
+        toastDanger(warning);
+      }
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "查詢月度流量失敗");
+    } finally {
+      setMonthlyLoading(false);
     }
   }
 
   async function queryCost() {
-    if (!accountId) { toastDanger('請先選擇 OCI 帳號'); return }
-    setCostLoading(true)
+    if (!accountId) return;
+    setCostLoading(true);
     try {
-      const queryString = new URLSearchParams({
-        region, start: costStart, end: costEnd, granularity: costGranularity,
-        query_type: 'COST', report_type: costReportType,
-      })
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/cost?${queryString.toString()}`)
-      if (!response.ok) throw new Error(await readError(response))
-      setCost(await readJson<CostResult>(response))
+      const query = new URLSearchParams({
+        start: costStart,
+        end: costEnd,
+        granularity: costGranularity,
+        query_type: "COST",
+        report_type: costReportType,
+      });
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/cost?${query.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ items: CostItem[], totalCost: number, currency: string, total: number }>(response);
+      setCost(payload);
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '查詢成本失敗')
+      toastDanger(error instanceof Error ? error.message : "查詢成本失敗");
     } finally {
-      setCostLoading(false)
+      setCostLoading(false);
     }
   }
 
-  async function queryLimits(targetService = limitService) {
-    if (!accountId) { toastDanger('請先選擇 OCI 帳號'); return }
-    setLimitsLoading(true)
+  async function queryLimits(targetService?: string) {
+    if (!accountId) return;
+    setLimitsLoading(true);
     try {
-      const queryString = new URLSearchParams({ region, service: targetService })
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/limits?${queryString.toString()}`)
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<LimitsResult>(response)
-      setLimits(payload)
-      if (payload.warnings?.length) toastDanger(payload.warnings.join('；'))
+      const query = new URLSearchParams();
+      const service = targetService ?? limitService;
+      if (service) query.set("service", service);
+      if (limitsRegion) query.set("region", limitsRegion);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/limits?${query.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ rows: LimitRow[], services: string[], warnings: string[] }>(response);
+      setLimits(payload);
+      if (payload.services.length > 0) {
+        setLimitServices(payload.services);
+      }
+      for (const warning of payload.warnings || []) {
+        toastDanger(warning);
+      }
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '查詢配額失敗')
+      toastDanger(error instanceof Error ? error.message : "查詢配額失敗");
     } finally {
-      setLimitsLoading(false)
+      setLimitsLoading(false);
     }
   }
 
-  const limitServices = limits?.services?.length ? limits.services : ['compute']
-  const filteredLimits = useMemo(() => {
-    const rows = limits?.rows ?? []
-    const needle = limitsFilter.trim().toLowerCase()
-    if (!needle) return rows
-    return rows.filter(row => row.name.toLowerCase().includes(needle) || row.description.toLowerCase().includes(needle))
-  }, [limits, limitsFilter])
+  const filteredLimits = (limits?.rows || []).filter(row => {
+    const keyword = limitsFilter.trim().toLowerCase();
+    if (!keyword) return true;
+    return `${row.name} ${row.description}`.toLowerCase().includes(keyword);
+  });
 
-  const max = Math.max(1, ...(series?.inbound ?? []), ...(series?.outbound ?? []))
-  const inboundLine = buildPolyline(series?.inbound ?? [], max, 600, 160)
-  const outboundLine = buildPolyline(series?.outbound ?? [], max, 600, 160)
+  const maxTraffic = traffic
+    ? Math.max(1, ...traffic.inbound, ...traffic.outbound)
+    : 1;
+  const recentTraffic = traffic
+    ? traffic.time.slice(-24).map((time, index) => ({
+      time,
+      inbound: traffic.inbound.slice(-24)[index] ?? 0,
+      outbound: traffic.outbound.slice(-24)[index] ?? 0,
+    }))
+    : [];
 
   return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold"><Activity size={20} /> OCI 流量監控</h1>
-          <p className="mt-1 text-sm text-default-500">VNIC 入站／出站流量時間序列與當月合計（Monitoring API）。</p>
+          <h1 className="text-xl font-semibold">OCI 監控</h1>
+          <p className="text-sm text-muted">
+            流量、成本與配額查詢{region ? `｜${ociRegionLabel(region)}` : ""}
+          </p>
         </div>
-        <Button size="sm" isDisabled={loading} onPress={query}>
-          {loading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 查詢流量
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-56">
+            <CustomSelect
+              id="oci-observability-account"
+              value={accountId}
+              options={accounts.map(account => ({
+                value: String(account.id),
+                label: `${account.name} (${account.region})`,
+              }))}
+              onChange={value => void handleAccountChange(value)}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={!accountId}
+            onPress={() => void loadInstances(accountId)}
+          >
+            <RefreshCw aria-hidden size={14} />
+            重新載入
+          </Button>
+        </div>
       </div>
 
-      <Card><Card.Content className="grid gap-3 p-4 sm:grid-cols-3">
-        <label className="grid gap-1 text-sm"><span className="text-default-600">OCI 帳號</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={accountId} onChange={e => setAccountId(e.target.value)}>
-            {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">Region</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={region} onChange={e => setRegion(e.target.value)}>
-            {regions.map(item => <option key={item.region} value={item.region}>{item.region}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">執行個體</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={instanceId} onChange={e => setInstanceId(e.target.value)}>
-            {instances.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">VNIC</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={vnicId} onChange={e => setVnicId(e.target.value)}>
-            {vnics.map(item => <option key={item.vnicId} value={item.vnicId}>{item.displayName || item.vnicId}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">開始</span>
-          <input type="datetime-local" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={start} onChange={e => setStart(e.target.value)} />
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">結束</span>
-          <input type="datetime-local" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={end} onChange={e => setEnd(e.target.value)} />
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">間隔</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={interval} onChange={e => setIntervalValue(e.target.value)}>
-            <option value="1m">1 分鐘</option><option value="5m">5 分鐘</option><option value="60m">60 分鐘</option>
-          </select>
-        </label>
-      </Card.Content></Card>
-
-      {summary && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Card><Card.Content className="p-4"><p className="text-xs text-default-500">當月入站</p><p className="mt-1 text-lg font-semibold">{toGB(summary.inbound)}</p></Card.Content></Card>
-          <Card><Card.Content className="p-4"><p className="text-xs text-default-500">當月出站</p><p className="mt-1 text-lg font-semibold">{toGB(summary.outbound)}</p></Card.Content></Card>
-        </div>
-      )}
-
-      <Card><Card.Content className="p-4">
-        {series && series.time.length > 0 ? (
-          <div className="overflow-x-auto">
-            <svg viewBox="0 0 600 160" className="h-48 w-full min-w-[600px]">
-              <line x1="0" y1="160" x2="600" y2="160" stroke="currentColor" opacity="0.15" />
-              <polyline points={inboundLine} fill="none" stroke="#2563eb" strokeWidth="2" />
-              <polyline points={outboundLine} fill="none" stroke="#f97316" strokeWidth="2" />
-            </svg>
-            <div className="mt-2 flex gap-4 text-xs text-default-500">
-              <span><span className="mr-1 inline-block size-2 rounded-full bg-blue-600" />入站</span>
-              <span><span className="mr-1 inline-block size-2 rounded-full bg-orange-500" />出站</span>
-              <span>{series.time.length} 個資料點</span>
+      <Card>
+        <Card.Header>
+          <Card.Title>流量統計</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <div className="grid gap-4">
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-1">
+                <Label htmlFor="traffic-instance">執行個體</Label>
+                <CustomSelect
+                  id="traffic-instance"
+                  value={instanceId}
+                  options={instances.map(instance => ({
+                    value: instance.id,
+                    label: instance.displayName || instance.id,
+                  }))}
+                  onChange={value => {
+                    const selected = instances.find(instance => instance.id === value);
+                    const targetRegion = selected?.region || "";
+                    setInstanceId(value);
+                    setInstanceRegion(targetRegion);
+                    setTraffic(null);
+                    setMonthly(null);
+                    void loadVnics(accountId, value, targetRegion);
+                  }}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="traffic-vnic">VNIC</Label>
+                <CustomSelect
+                  id="traffic-vnic"
+                  value={vnicId}
+                  options={vnics.map(vnic => ({
+                    value: vnic.vnicId,
+                    label: `${vnic.displayName || vnic.vnicId.slice(-12)}${vnic.publicIp ? ` (${vnic.publicIp})` : ""}`,
+                  }))}
+                  onChange={value => setVnicId(value)}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="traffic-start">開始</Label>
+                <Input id="traffic-start" type="datetime-local" value={trafficStart} onChange={event => setTrafficStart(event.target.value)} />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="traffic-end">結束</Label>
+                <Input id="traffic-end" type="datetime-local" value={trafficEnd} onChange={event => setTrafficEnd(event.target.value)} />
+              </div>
             </div>
-          </div>
-        ) : (
-          <p className="text-sm text-default-500">選擇 VNIC 與時間範圍後按「查詢流量」。</p>
-        )}
-      </Card.Content></Card>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="grid w-40 gap-1">
+                <Label htmlFor="traffic-interval">間隔</Label>
+                <CustomSelect
+                  id="traffic-interval"
+                  value={trafficInterval}
+                  options={[
+                    { value: "1m", label: "1 分鐘" },
+                    { value: "5m", label: "5 分鐘" },
+                    { value: "60m", label: "60 分鐘" },
+                  ]}
+                  onChange={value => setTrafficInterval(value)}
+                />
+              </div>
+              <Button size="sm" variant="secondary" isDisabled={trafficLoading} onPress={() => void queryTraffic()}>
+                {trafficLoading ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                查詢流量
+              </Button>
+              <div className="grid w-28 gap-1">
+                <Label htmlFor="monthly-year">年</Label>
+                <Input id="monthly-year" type="number" value={monthlyYear} onChange={event => setMonthlyYear(event.target.value)} />
+              </div>
+              <div className="grid w-24 gap-1">
+                <Label htmlFor="monthly-month">月</Label>
+                <Input id="monthly-month" type="number" min={1} max={12} value={monthlyMonth} onChange={event => setMonthlyMonth(event.target.value)} />
+              </div>
+              <Button size="sm" variant="secondary" isDisabled={monthlyLoading} onPress={() => void queryMonthly()}>
+                {monthlyLoading ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                月度合計
+              </Button>
+            </div>
 
-      <Card><Card.Content className="grid gap-4 p-4">
-        <div>
-          <h2 className="text-base font-semibold">成本分析</h2>
-          <p className="mt-1 text-xs text-default-500">Usage API，日期含結束當日；費用幣別以 OCI 回傳為準。</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">開始日期</span>
-            <input type="date" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costStart} onChange={e => setCostStart(e.target.value)} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">結束日期</span>
-            <input type="date" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costEnd} onChange={e => setCostEnd(e.target.value)} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">粒度</span>
-            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costGranularity} onChange={e => setCostGranularity(e.target.value)}>
-              <option value="DAILY">按天</option><option value="MONTHLY">按月</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">報表類型</span>
-            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costReportType} onChange={e => setCostReportType(e.target.value)}>
-              <option value="COST_BY_SERVICE">按服務</option>
-              <option value="COST_BY_COMPARTMENT">按區間</option>
-              <option value="COST_BY_SERVICE_AND_SKU">按服務 + SKU</option>
-              <option value="MONTHLY_COST">月度費用</option>
-            </select>
-          </label>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" isDisabled={costLoading} onPress={queryCost}>
-            {costLoading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 查詢成本
-          </Button>
-          {cost && <span className="text-sm text-default-600">總計：{money(cost.totalCost, cost.currency)}（{cost.total} 筆）</span>}
-        </div>
-        {cost && cost.items.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="text-xs text-default-500">
-                <tr><th className="py-2">日期</th><th>服務</th><th>區間</th><th>描述</th><th>用量</th><th>費用</th></tr>
-              </thead>
-              <tbody>
-                {cost.items.slice(0, 100).map((item, index) => (
-                  <tr key={`${item.date}-${item.service}-${index}`} className="border-t border-default-100">
-                    <td className="py-2 text-xs">{item.date || '—'}</td>
-                    <td className="max-w-[180px] truncate text-xs" title={item.service}>{item.service || '—'}</td>
-                    <td className="max-w-[140px] truncate text-xs" title={item.compartmentName}>{item.compartmentName || '—'}</td>
-                    <td className="max-w-[220px] truncate text-xs" title={item.description || item.skuName}>{item.description || item.skuName || '—'}</td>
-                    <td className="text-xs">{item.quantity || 0} {item.unit || ''}</td>
-                    <td className="text-xs">{money(item.cost, item.currency || cost.currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {cost.items.length > 100 && <p className="mt-2 text-xs text-default-500">僅顯示前 100 筆（共 {cost.items.length} 筆）</p>}
-          </div>
-        ) : (
-          <p className="text-sm text-default-500">{costLoading ? '查詢中…' : '選擇日期區間後按「查詢成本」。'}</p>
-        )}
-      </Card.Content></Card>
+            {monthly ? (
+              <div className="flex flex-wrap gap-3">
+                <Chip variant="soft">本月入站：{formatBytes(monthly.inbound)}</Chip>
+                <Chip variant="soft">本月出站：{formatBytes(monthly.outbound)}</Chip>
+              </div>
+            ) : null}
 
-      <Card><Card.Content className="grid gap-4 p-4">
-        <div>
-          <h2 className="text-base font-semibold">配額查詢</h2>
-          <p className="mt-1 text-xs text-default-500">Limits API；使用量以租戶根 compartment 查詢，無權限的服務會列在 warnings。</p>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">服務</span>
-            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={limitService} onChange={e => setLimitService(e.target.value)}>
-              {limitServices.map(name => <option key={name} value={name}>{name}</option>)}
-            </select>
-          </label>
-          <Button size="sm" isDisabled={limitsLoading} onPress={() => queryLimits(limitService)}>
-            {limitsLoading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 查詢配額
-          </Button>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">過濾（名稱／描述）</span>
-            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={limitsFilter} onChange={e => setLimitsFilter(e.target.value)} />
-          </label>
-          {limits && <span className="text-sm text-default-600">{filteredLimits.length} 條</span>}
-        </div>
-        {limits && filteredLimits.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="text-xs text-default-500">
-                <tr><th className="py-2">服務</th><th>名稱</th><th>描述</th><th>範圍</th><th>可用域</th><th>上限</th><th>已用</th><th>剩餘</th></tr>
-              </thead>
-              <tbody>
-                {filteredLimits.map((row, index) => (
-                  <tr key={`${row.name}-${row.availabilityDomain}-${index}`} className="border-t border-default-100">
-                    <td className="py-2 text-xs">{row.serviceName}</td>
-                    <td className="max-w-[190px] truncate text-xs" title={row.name}>{row.name}</td>
-                    <td className="max-w-[200px] truncate text-xs" title={row.description}>{row.description || '—'}</td>
-                    <td className="text-xs">{row.scopeType || '—'}</td>
-                    <td className="max-w-[110px] truncate text-xs" title={row.availabilityDomain}>{row.availabilityDomain || '全域'}</td>
-                    <td className="text-xs">{row.value}</td>
-                    <td className="text-xs">{row.used === null ? '—' : row.used}</td>
-                    <td className="text-xs">{row.available === null ? '—' : row.available}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {traffic && traffic.time.length > 0 ? (
+              <div className="grid gap-4">
+                <div className="space-y-2">
+                  {recentTraffic.map(point => (
+                    <div key={point.time} className="grid grid-cols-[150px_1fr_1fr] items-center gap-2 text-xs">
+                      <span className="text-muted">{point.time.slice(5, 16).replace("T", " ")}</span>
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 rounded bg-accent" style={{ width: `${Math.max(1, (point.inbound / maxTraffic) * 100)}%` }} />
+                        <span className="shrink-0 text-muted">{formatBytes(point.inbound)}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 rounded bg-warning" style={{ width: `${Math.max(1, (point.outbound / maxTraffic) * 100)}%` }} />
+                        <span className="shrink-0 text-muted">{formatBytes(point.outbound)}</span>
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-muted">藍：入站　橘：出站（顯示最近 {recentTraffic.length} 個資料點）</p>
+                </div>
+                <NoSsr>
+                  <Table.Root>
+                    <Table.Content aria-label="流量時間序列">
+                      <Table.Header>
+                        <Table.Column>時間</Table.Column>
+                        <Table.Column>入站</Table.Column>
+                        <Table.Column>出站</Table.Column>
+                      </Table.Header>
+                      <Table.Body>
+                        {traffic.time.map((time, index) => (
+                          <Table.Row key={time}>
+                            <Table.Cell className="text-xs">{time.replace("T", " ").slice(0, 19)}</Table.Cell>
+                            <Table.Cell className="text-xs">{formatBytes(traffic.inbound[index] ?? 0)}</Table.Cell>
+                            <Table.Cell className="text-xs">{formatBytes(traffic.outbound[index] ?? 0)}</Table.Cell>
+                          </Table.Row>
+                        ))}
+                      </Table.Body>
+                    </Table.Content>
+                  </Table.Root>
+                </NoSsr>
+              </div>
+            ) : (
+              <p className="py-3 text-center text-xs text-muted">
+                {trafficLoading ? "查詢中…" : "查詢後顯示時間序列；請先選擇執行個體與 VNIC"}
+              </p>
+            )}
           </div>
-        ) : (
-          <p className="text-sm text-default-500">{limitsLoading ? '查詢中…' : '選擇服務後按「查詢配額」。'}</p>
-        )}
-      </Card.Content></Card>
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title>成本分析</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <div className="grid gap-4">
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-1">
+                <Label htmlFor="cost-start">開始日期</Label>
+                <Input id="cost-start" type="date" value={costStart} onChange={event => setCostStart(event.target.value)} />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="cost-end">結束日期</Label>
+                <Input id="cost-end" type="date" value={costEnd} onChange={event => setCostEnd(event.target.value)} />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="cost-granularity">粒度</Label>
+                <CustomSelect
+                  id="cost-granularity"
+                  value={costGranularity}
+                  options={[
+                    { value: "DAILY", label: "按天" },
+                    { value: "MONTHLY", label: "按月" },
+                  ]}
+                  onChange={value => setCostGranularity(value)}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="cost-report">報表類型</Label>
+                <CustomSelect
+                  id="cost-report"
+                  value={costReportType}
+                  options={REPORT_TYPES}
+                  onChange={value => setCostReportType(value)}
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" isDisabled={costLoading} onPress={() => void queryCost()}>
+                {costLoading ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                查詢成本
+              </Button>
+              {cost ? (
+                <Chip variant="primary">總計：{formatMoney(cost.totalCost, cost.currency)}（{cost.total} 筆）</Chip>
+              ) : null}
+            </div>
+            {cost && cost.items.length > 0 ? (
+              <NoSsr>
+                <Table.Root>
+                  <Table.Content aria-label="成本明細">
+                    <Table.Header>
+                      <Table.Column>日期</Table.Column>
+                      <Table.Column>服務</Table.Column>
+                      <Table.Column>區間</Table.Column>
+                      <Table.Column>描述</Table.Column>
+                      <Table.Column>用量</Table.Column>
+                      <Table.Column>費用</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
+                      {cost.items.slice(0, 100).map((item, index) => (
+                        <Table.Row key={`${item.date}-${item.service}-${index}`}>
+                          <Table.Cell className="text-xs">{item.date || "—"}</Table.Cell>
+                          <Table.Cell className="max-w-[180px] text-xs"><span className="block truncate" title={item.service}>{item.service || "—"}</span></Table.Cell>
+                          <Table.Cell className="max-w-[140px] text-xs"><span className="block truncate" title={item.compartmentName}>{item.compartmentName || "—"}</span></Table.Cell>
+                          <Table.Cell className="max-w-[200px] text-xs"><span className="block truncate" title={item.description}>{item.description || item.skuName || "—"}</span></Table.Cell>
+                          <Table.Cell className="text-xs">{item.quantity || 0} {item.unit || ""}</Table.Cell>
+                          <Table.Cell className="text-xs">{formatMoney(item.cost, item.currency || cost.currency)}</Table.Cell>
+                        </Table.Row>
+                      ))}
+                    </Table.Body>
+                  </Table.Content>
+                </Table.Root>
+                {cost.items.length > 100 ? (
+                  <p className="text-xs text-muted">僅顯示前 100 筆（共 {cost.items.length} 筆）</p>
+                ) : null}
+              </NoSsr>
+            ) : (
+              <p className="py-3 text-center text-xs text-muted">
+                {costLoading ? "查詢中…" : "查詢後顯示成本明細與總計"}
+              </p>
+            )}
+          </div>
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title>配額查詢</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <div className="grid gap-4">
+            <div className="flex flex-wrap items-end gap-2">
+              {subscribedRegions.length > 1 ? (
+                <div className="grid w-48 gap-1">
+                  <Label htmlFor="limits-region">區域</Label>
+                  <CustomSelect
+                    id="limits-region"
+                    value={limitsRegion}
+                    placeholder="請選擇區域"
+                    options={subscribedRegions.map(item => ({
+                      value: item.region,
+                      label: ociRegionLabel(item.region),
+                    }))}
+                    onChange={value => {
+                      setLimitsRegion(value);
+                      setLimits(null);
+                    }}
+                  />
+                </div>
+              ) : null}
+              <div className="grid w-56 gap-1">
+                <Label htmlFor="limits-service">服務</Label>
+                <CustomSelect
+                  id="limits-service"
+                  value={limitService}
+                  options={(limitServices.length > 0 ? limitServices : ["compute"]).map(name => ({
+                    value: name,
+                    label: name,
+                  }))}
+                  onChange={value => {
+                    setLimitService(value);
+                    void queryLimits(value);
+                  }}
+                />
+              </div>
+              <Button size="sm" variant="secondary" isDisabled={limitsLoading} onPress={() => void queryLimits()}>
+                {limitsLoading ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                查詢配額
+              </Button>
+              <div className="grid w-56 gap-1">
+                <Label htmlFor="limits-filter">過濾（名稱／描述）</Label>
+                <Input id="limits-filter" value={limitsFilter} onChange={event => setLimitsFilter(event.target.value)} />
+              </div>
+              {limits ? <Chip variant="soft">{filteredLimits.length} 條</Chip> : null}
+            </div>
+            {limits && filteredLimits.length > 0 ? (
+              <NoSsr>
+                <Table.Root>
+                  <Table.Content aria-label="配額清單">
+                    <Table.Header>
+                      <Table.Column>服務</Table.Column>
+                      <Table.Column>名稱</Table.Column>
+                      <Table.Column>描述</Table.Column>
+                      <Table.Column>範圍</Table.Column>
+                      <Table.Column>可用域</Table.Column>
+                      <Table.Column>上限</Table.Column>
+                      <Table.Column>已用</Table.Column>
+                      <Table.Column>剩餘</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
+                      {filteredLimits.map((row, index) => (
+                        <Table.Row key={`${row.name}-${row.availabilityDomain}-${index}`}>
+                          <Table.Cell className="text-xs">{row.serviceName}</Table.Cell>
+                          <Table.Cell className="max-w-[180px] text-xs"><span className="block truncate" title={row.name}>{row.name}</span></Table.Cell>
+                          <Table.Cell className="max-w-[200px] text-xs"><span className="block truncate" title={row.description}>{row.description || "—"}</span></Table.Cell>
+                          <Table.Cell className="text-xs">{row.scopeType || "—"}</Table.Cell>
+                          <Table.Cell className="max-w-[100px] text-xs"><span className="block truncate" title={row.availabilityDomain}>{row.availabilityDomain || "全域"}</span></Table.Cell>
+                          <Table.Cell className="text-xs">{row.value}</Table.Cell>
+                          <Table.Cell className="text-xs">{row.used === null ? "—" : row.used}</Table.Cell>
+                          <Table.Cell className="text-xs">{row.available === null ? "—" : row.available}</Table.Cell>
+                        </Table.Row>
+                      ))}
+                    </Table.Body>
+                  </Table.Content>
+                </Table.Root>
+              </NoSsr>
+            ) : (
+              <p className="py-3 text-center text-xs text-muted">
+                {limitsLoading ? "查詢中…" : "查詢後顯示配額上限與使用量"}
+              </p>
+            )}
+          </div>
+        </Card.Content>
+      </Card>
     </div>
-  )
+  );
 }

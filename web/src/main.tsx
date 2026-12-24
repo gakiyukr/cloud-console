@@ -22,6 +22,9 @@ import Ec2NewPage from './pages/Ec2New'
 import LightsailNewPage from './pages/LightsailNew'
 import InstancesNewPage from './pages/InstancesNew'
 import WavelengthPage from './pages/Wavelength'
+import Ec2NewWavelengthPage from './pages/Ec2NewWavelength'
+import ExportPage from './pages/Export'
+import SetupPage from './pages/Setup'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -54,6 +57,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/lightsail" element={<LightsailPage />} />
           <Route path="/lightsail/new" element={<LightsailNewPage />} />
           <Route path="/wavelength" element={<WavelengthPage />} />
+          <Route path="/ec2/new/wavelength" element={<Ec2NewWavelengthPage />} />
+          <Route path="/export" element={<ExportPage />} />
           <Route path="/security-groups" element={<SecurityGroupsPage />} />
           <Route path="/instances" element={<InstancesPage />} />
           <Route path="/instances/new" element={<InstancesNewPage />} />
@@ -67,6 +72,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/share" element={<SharePage />} />
           <Route path="/ddns" element={<DDnsPage />} />
         </Route>
+        <Route path="/setup" element={<SetupPage />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>

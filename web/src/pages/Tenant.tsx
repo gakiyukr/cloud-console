@@ -1,377 +1,753 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Loader2, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react'
-import { Button } from '@heroui/react/button'
-import { Card } from '@heroui/react/card'
-import { toast } from '@heroui/react/toast'
-import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+'use client'
 
-type Account = { id: number; name: string; region: string; planType?: string | null }
-type Region = { region: string; status?: string; isHomeRegion?: boolean }
-type Tenancy = { id: string; name: string; description: string; homeRegionKey: string }
-type IAMUser = {
-  id: string; name: string; email: string; description: string; state: string
-  isMfaActivated: boolean; timeCreated: string; lastLogin: string
+// OCI 租戶管理：tenancy 概覽、套餐偵測、IAM 使用者 CRUD（重置控制台密碼、
+// 清除 API Key）、域級設定（密碼過期策略、通知收件人）。
+import { useCallback, useEffect, useState } from "react";
+import { Copy, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { toast } from "@heroui/react/toast";
+import { Button } from "@heroui/react/button";
+import { Card } from "@heroui/react/card";
+import { Input } from "@heroui/react/input";
+import { Chip } from "@/components/chip";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { NoSsr } from "@/components/no-ssr";
+import { Table } from "@/components/table-lazy";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { truncateOcid } from "@/lib/ocid";
+import { ociRegionLabel } from "@/lib/oci-regions";
+import { CustomSelect } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+
+interface OciAccountOption {
+  id: number
+  name: string
+  region: string
 }
-type TenantPayload = { tenancy: Tenancy; users: IAMUser[]; regions: Region[]; region: string }
-type PlanType = { planType: string; accountType: string }
-type IAMSettings = { passwordExpiresAfter: number | null; recipients: string[]; domainUrl: string }
+
+interface IamUserRow {
+  id: string
+  name: string
+  email: string
+  description: string
+  state: string
+  isMfaActivated: boolean
+  timeCreated: string | null
+  lastLogin: string | null
+}
+
+interface RegionRow {
+  region: string
+  regionKey: string
+  isHomeRegion: boolean
+  status: string
+}
+
+interface TenancyPayload {
+  tenancy: { id: string, name: string, description: string, homeRegionKey: string }
+  users: IamUserRow[]
+  regions: RegionRow[]
+  region: string
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  FREE_TIER: "免費帳號",
+  PAYG: "隨用隨付",
+};
+
+const EMPTY_USER_FORM = {
+  name: "",
+  email: "",
+  description: "",
+  admin: true,
+};
 
 export default function TenantPage() {
-  const [accounts, setAccounts] = useState<Account[]>([])
-  const [accountId, setAccountId] = useState('')
-  const [regions, setRegions] = useState<Region[]>([])
-  const [region, setRegion] = useState('')
-  const [tenant, setTenant] = useState<TenantPayload | null>(null)
-  const [plan, setPlan] = useState<PlanType | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [planLoading, setPlanLoading] = useState(false)
-  const [form, setForm] = useState({ name: '', email: '', description: '', admin: true })
-  const [creating, setCreating] = useState(false)
-  const [editing, setEditing] = useState<IAMUser | null>(null)
-  const [editForm, setEditForm] = useState({ email: '', description: '' })
-  const [oneTimePassword, setOneTimePassword] = useState('')
-  const [settings, setSettings] = useState<IAMSettings | null>(null)
-  const [settingsError, setSettingsError] = useState('')
-  const [passwordDays, setPasswordDays] = useState('90')
-  const [recipientsText, setRecipientsText] = useState('')
-  const [savingSettings, setSavingSettings] = useState(false)
+  const [accounts, setAccounts] = useState<OciAccountOption[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [tenancy, setTenancy] = useState<TenancyPayload["tenancy"] | null>(null);
+  const [users, setUsers] = useState<IamUserRow[]>([]);
+  const [regions, setRegions] = useState<RegionRow[]>([]);
+  const [region, setRegion] = useState("");
+  const [planType, setPlanType] = useState<string>("");
+  const [detectingPlan, setDetectingPlan] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      const response = await apiFetch('/api/oci-accounts')
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ accounts: Account[] }>(response)
-      if (cancelled) return
-      setAccounts(payload.accounts ?? [])
-      if ((payload.accounts ?? []).length > 0) setAccountId(String(payload.accounts[0].id))
-    })().catch(error => { if (!cancelled) toastDanger(error instanceof Error ? error.message : '載入 OCI 帳號失敗') })
-    return () => { cancelled = true }
-  }, [])
+  // 域設定
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const [passwordDays, setPasswordDays] = useState("");
+  const [currentDays, setCurrentDays] = useState<number | null>(null);
+  const [recipients, setRecipients] = useState<string[]>([]);
+  const [savingDays, setSavingDays] = useState(false);
+  const [savingRecipients, setSavingRecipients] = useState(false);
 
-  useEffect(() => {
-    if (!accountId) { setRegions([]); setRegion(''); return }
-    let cancelled = false
-    ;(async () => {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/regions`)
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ regions?: Region[] }>(response)
-      if (cancelled) return
-      const list = (payload.regions ?? []).filter(item => !item.status || item.status === 'READY')
-      setRegions(list)
-      const home = list.find(item => item.isHomeRegion)
-      setRegion(home?.region || list[0]?.region || '')
-    })().catch(error => { if (!cancelled) toastDanger(error instanceof Error ? error.message : '載入區域失敗') })
-    return () => { cancelled = true }
-  }, [accountId])
+  // 新增使用者
+  const [createOpen, setCreateOpen] = useState(false);
+  const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
+  const [creating, setCreating] = useState(false);
 
-  const loadTenant = useCallback(async (targetAccountId: string, targetRegion: string) => {
-    if (!targetAccountId || !targetRegion) { setTenant(null); return }
-    setLoading(true)
+  // 編輯使用者
+  const [editTarget, setEditTarget] = useState<IamUserRow | null>(null);
+  const [editEmail, setEditEmail] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // 一次性密碼
+  const [oneTimePassword, setOneTimePassword] = useState<{ user: string, password: string } | null>(null);
+  const [passwordTarget, setPasswordTarget] = useState<IamUserRow | null>(null);
+  const [resetting, setResetting] = useState(false);
+
+  // 清除 API Key
+  const [clearKeyTarget, setClearKeyTarget] = useState<IamUserRow | null>(null);
+  const [clearingKeys, setClearingKeys] = useState(false);
+
+  // 刪除使用者
+  const [deleteTarget, setDeleteTarget] = useState<IamUserRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadAccounts = useCallback(async () => {
     try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(targetAccountId)}/tenant?region=${encodeURIComponent(targetRegion)}`)
-      if (!response.ok) throw new Error(await readError(response))
-      setTenant(await readJson<TenantPayload>(response))
+      const response = await apiFetch("/api/oci-accounts");
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
+      setAccounts(payload.accounts);
+      return payload.accounts;
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '載入租戶總覽失敗')
-      setTenant(null)
-    } finally {
-      setLoading(false)
+      toastDanger(error instanceof Error ? error.message : "載入 OCI 帳號失敗");
+      return [];
     }
-  }, [])
+  }, []);
 
-  const loadSettings = useCallback(async (targetAccountId: string, targetRegion: string) => {
-    if (!targetAccountId || !targetRegion) { setSettings(null); return }
+  const loadTenant = useCallback(async (targetAccountId: string) => {
+    if (!targetAccountId) return;
+    setLoading(true);
     try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(targetAccountId)}/iam/settings?region=${encodeURIComponent(targetRegion)}`)
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/tenant`);
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<TenancyPayload>(response);
+      setTenancy(payload.tenancy);
+      setUsers(payload.users);
+      setRegions(payload.regions);
+      setRegion(payload.region || "");
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "載入租戶資訊失敗");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadSettings = useCallback(async (targetAccountId: string) => {
+    if (!targetAccountId) return;
+    setSettingsLoading(true);
+    setSettingsError("");
+    try {
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/iam/settings`);
       if (!response.ok) {
-        setSettings(null)
-        setSettingsError(await readError(response))
-        return
+        throw new Error(await readError(response));
       }
-      const payload = await readJson<IAMSettings>(response)
-      setSettings(payload)
-      setSettingsError('')
-      setPasswordDays(payload.passwordExpiresAfter === null ? '0' : String(payload.passwordExpiresAfter))
-      setRecipientsText((payload.recipients ?? []).join(', '))
+      const payload = await readJson<{ passwordExpiresAfter: number | null, recipients: string[] }>(response);
+      setCurrentDays(payload.passwordExpiresAfter);
+      setPasswordDays(payload.passwordExpiresAfter === null ? "" : String(payload.passwordExpiresAfter));
+      setRecipients(payload.recipients);
     } catch (error) {
-      setSettings(null)
-      setSettingsError(error instanceof Error ? error.message : '讀取 Identity Domain 設定失敗')
-    }
-  }, [])
-
-  useEffect(() => { void loadTenant(accountId, region) }, [accountId, region, loadTenant])
-  useEffect(() => { void loadSettings(accountId, region) }, [accountId, region, loadSettings])
-
-  async function runUserAction(user: IAMUser, action: string) {
-    if (!accountId) return
-    if ((action === 'delete' || action === 'clearApiKeys') && !window.confirm(action === 'delete' ? `確定刪除使用者 ${user.name}？` : `確定清除 ${user.name} 的全部 API Key？`)) return
-    try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/iam/users/${encodeURIComponent(user.id)}/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ password?: string; count?: number }>(response)
-      if (action === 'resetPassword') {
-        setOneTimePassword(payload.password ?? '')
-        toast.success('已重設控制台密碼（僅顯示一次）')
-      } else if (action === 'clearApiKeys') {
-        toast.success(`已清除 ${payload.count ?? 0} 個 API Key`)
-      } else {
-        toast.success('已刪除使用者')
-      }
-      await loadTenant(accountId, region)
-    } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '操作失敗')
-    }
-  }
-
-  async function createUser() {
-    if (!accountId) return
-    setCreating(true)
-    try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/iam/users?region=${encodeURIComponent(region)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, description: form.description.trim() }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success('已建立 IAM 使用者')
-      setForm({ name: '', email: '', description: '', admin: true })
-      await loadTenant(accountId, region)
-    } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '建立使用者失敗')
+      setSettingsError(error instanceof Error ? error.message : "讀取域設定失敗");
     } finally {
-      setCreating(false)
+      setSettingsLoading(false);
     }
-  }
+  }, []);
 
-  async function saveEdit() {
-    if (!accountId || !editing) return
-    try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/iam/users/${encodeURIComponent(editing.id)}/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update', email: editForm.email.trim(), description: editForm.description.trim() }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success('已更新使用者')
-      setEditing(null)
-      await loadTenant(accountId, region)
-    } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '更新使用者失敗')
-    }
+  useEffect(() => {
+    void (async () => {
+      const loaded = await loadAccounts();
+      if (loaded.length > 0) {
+        const first = String(loaded[0].id);
+        setAccountId(first);
+        await Promise.all([loadTenant(first), loadSettings(first)]);
+      } else {
+        setLoading(false);
+      }
+    })();
+  }, [loadAccounts, loadTenant, loadSettings]);
+
+  async function handleAccountChange(value: string) {
+    setAccountId(value);
+    setPlanType("");
+    await Promise.all([loadTenant(value), loadSettings(value)]);
   }
 
   async function detectPlan() {
-    if (!accountId) return
-    setPlanLoading(true)
+    if (!accountId) return;
+    setDetectingPlan(true);
     try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/plan-type?region=${encodeURIComponent(region)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      setPlan(await readJson<PlanType>(response))
-      toast.success('已取得套餐類型')
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/plan-type`, { method: "POST" });
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ planType: string, accountType: string }>(response);
+      setPlanType(payload.planType);
+      toast(`套餐：${PLAN_LABELS[payload.planType] || payload.planType || "未知"}${payload.accountType ? `（${payload.accountType}）` : ""}`);
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '套餐查詢失敗')
+      toastDanger(error instanceof Error ? error.message : "套餐偵測失敗");
     } finally {
-      setPlanLoading(false)
+      setDetectingPlan(false);
     }
   }
 
-  async function savePasswordExpiry() {
-    if (!accountId) return
-    const days = Number(passwordDays)
-    if (!Number.isInteger(days) || days < 0 || days > 99999) { toastDanger('天數須為 0-99999'); return }
-    setSavingSettings(true)
+  async function submitCreateUser() {
+    setCreating(true);
     try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/iam/settings/password-expiry?region=${encodeURIComponent(region)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: userForm.name.trim(),
+          email: userForm.email.trim(),
+          description: userForm.description.trim() || undefined,
+          admin: userForm.admin,
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast("使用者已建立");
+      setCreateOpen(false);
+      setUserForm(EMPTY_USER_FORM);
+      await loadTenant(accountId);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "建立使用者失敗");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function submitEditUser() {
+    if (!editTarget) return;
+    setSavingEdit(true);
+    try {
+      const response = await apiFetch(
+        `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(editTarget.id)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "update",
+            email: editEmail.trim(),
+            description: editDescription.trim(),
+          }),
+        },
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      toast("使用者資料已更新");
+      setEditTarget(null);
+      await loadTenant(accountId);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "更新使用者失敗");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function submitResetPassword() {
+    if (!passwordTarget) return;
+    setResetting(true);
+    try {
+      const response = await apiFetch(
+        `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(passwordTarget.id)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "resetPassword" }),
+        },
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ password: string }>(response);
+      setOneTimePassword({ user: passwordTarget.name || passwordTarget.id, password: payload.password });
+      setPasswordTarget(null);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "重置密碼失敗");
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  async function submitClearKeys() {
+    if (!clearKeyTarget) return;
+    setClearingKeys(true);
+    try {
+      const response = await apiFetch(
+        `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(clearKeyTarget.id)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "clearApiKeys" }),
+        },
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ count: number }>(response);
+      toast(`已清除 ${payload.count} 個 API Key`);
+      setClearKeyTarget(null);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "清除 API Key 失敗");
+    } finally {
+      setClearingKeys(false);
+    }
+  }
+
+  async function submitDeleteUser() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const response = await apiFetch(
+        `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(deleteTarget.id)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete" }),
+        },
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      toast("使用者已刪除");
+      setDeleteTarget(null);
+      await loadTenant(accountId);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "刪除使用者失敗");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function submitPasswordDays() {
+    setSavingDays(true);
+    try {
+      const days = passwordDays.trim() === "" ? 0 : Number(passwordDays);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/settings/password-expiry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ days }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success(days === 0 ? '已設為永不過期' : `已設為 ${days} 天過期`)
-      await loadSettings(accountId, region)
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast(days === 0 ? "已設為永不過期" : `密碼過期天數已設為 ${days}`);
+      setCurrentDays(days);
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '設定失敗')
+      toastDanger(error instanceof Error ? error.message : "設定密碼策略失敗");
     } finally {
-      setSavingSettings(false)
+      setSavingDays(false);
     }
   }
 
-  async function saveRecipients() {
-    if (!accountId) return
-    const recipients = recipientsText.split(/[,;\s]+/).map(value => value.trim()).filter(Boolean)
-    if (recipients.length > 10) { toastDanger('收件人最多 10 個'); return }
-    setSavingSettings(true)
+  async function submitRecipients() {
+    setSavingRecipients(true);
     try {
-      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/iam/settings/notification-recipients?region=${encodeURIComponent(region)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipients }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      toast.success('已更新通知收件人')
-      await loadSettings(accountId, region)
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/settings/notification-recipients`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipients: recipients.map(value => value.trim()).filter(Boolean) }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast("通知收件人已更新");
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '設定失敗')
+      toastDanger(error instanceof Error ? error.message : "更新通知收件人失敗");
     } finally {
-      setSavingSettings(false)
+      setSavingRecipients(false);
+    }
+  }
+
+  async function copyText(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast("已複製");
+    } catch {
+      toastDanger("複製失敗");
     }
   }
 
   return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold"><ShieldCheck size={20} /> OCI 租戶與 IAM</h1>
-          <p className="mt-1 text-sm text-default-500">Tenancy 資訊、套餐、IAM 使用者、密碼策略與通知收件人。</p>
+          <h1 className="text-xl font-semibold">OCI 租戶</h1>
+          <p className="text-sm text-muted">
+            IAM 使用者與域級設定（密碼策略、通知收件人）
+            {region ? `｜${ociRegionLabel(region)}` : ""}
+          </p>
         </div>
-        <Button size="sm" isDisabled={loading} onPress={() => loadTenant(accountId, region)}>
-          {loading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 重新整理
-        </Button>
-      </div>
-
-      <Card><Card.Content className="grid gap-3 p-4 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm"><span className="text-default-600">OCI 帳號</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={accountId} onChange={e => { setAccountId(e.target.value); setPlan(null) }}>
-            {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm"><span className="text-default-600">Region</span>
-          <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={region} onChange={e => setRegion(e.target.value)}>
-            {regions.map(item => <option key={item.region} value={item.region}>{item.region}{item.isHomeRegion ? '（Home）' : ''}</option>)}
-          </select>
-        </label>
-      </Card.Content></Card>
-
-      {tenant && (
-        <Card><Card.Content className="grid gap-3 p-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div><p className="text-xs text-default-500">Tenancy</p><p className="mt-1 font-medium">{tenant.tenancy.name || '—'}</p></div>
-            <div><p className="text-xs text-default-500">Home Region</p><p className="mt-1 font-medium">{tenant.tenancy.homeRegionKey || '—'}</p></div>
-            <div className="lg:col-span-2"><p className="text-xs text-default-500">OCID</p><p className="mt-1 break-all font-mono text-xs">{tenant.tenancy.id}</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-56">
+            <CustomSelect
+              id="oci-tenant-account"
+              value={accountId}
+              options={accounts.map(account => ({
+                value: String(account.id),
+                label: `${account.name} (${account.region})`,
+              }))}
+              onChange={value => void handleAccountChange(value)}
+            />
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button size="sm" variant="secondary" isDisabled={planLoading} onPress={detectPlan}>
-              {planLoading ? <Loader2 className="animate-spin" size={15} /> : null} 偵測套餐
-            </Button>
-            {plan && <span className="text-sm text-default-600">套餐：{plan.planType}（{plan.accountType}）</span>}
-            {!plan && accounts.find(account => String(account.id) === accountId)?.planType && (
-              <span className="text-sm text-default-600">快取套餐：{accounts.find(account => String(account.id) === accountId)?.planType}</span>
-            )}
-          </div>
-        </Card.Content></Card>
-      )}
-
-      {oneTimePassword && (
-        <Card><Card.Content className="p-4">
-          <p className="text-xs text-default-500">一次性控制台密碼（僅本次顯示，請立即保存）</p>
-          <p className="mt-2 break-all rounded-lg bg-default-100 px-3 py-2 font-mono text-sm">{oneTimePassword}</p>
-          <Button className="mt-3" size="sm" variant="secondary" onPress={() => setOneTimePassword('')}>關閉</Button>
-        </Card.Content></Card>
-      )}
-
-      <Card><Card.Content className="grid gap-3 p-4">
-        <h2 className="text-base font-semibold">建立 IAM 使用者</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
-            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">Email</span>
-            <input type="email" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">描述</span>
-            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
-          </label>
-          <label className="flex items-center gap-2 pt-6 text-sm">
-            <input type="checkbox" checked={form.admin} onChange={e => setForm({ ...form, admin: e.target.checked })} /> 加入 Administrators
-          </label>
-        </div>
-        <div>
-          <Button size="sm" isDisabled={creating || !form.name || !form.email} onPress={createUser}>
-            {creating ? <Loader2 className="animate-spin" size={15} /> : <UserPlus size={15} />} 建立使用者
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={loading || !accountId}
+            onPress={() => void Promise.all([loadTenant(accountId), loadSettings(accountId)])}
+          >
+            <RefreshCw aria-hidden size={14} className={loading ? "animate-spin" : ""} />
+            重新整理
           </Button>
         </div>
-      </Card.Content></Card>
+      </div>
 
-      <Card><Card.Content className="p-4">
-        <h2 className="mb-3 text-base font-semibold">IAM 使用者（{tenant?.users.length ?? 0}）</h2>
-        {tenant && tenant.users.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="text-xs text-default-500">
-                <tr><th className="py-2">名稱</th><th>Email</th><th>狀態</th><th>MFA</th><th>最後登入</th><th>操作</th></tr>
-              </thead>
-              <tbody>
-                {tenant.users.map(user => (
-                  <tr key={user.id} className="border-t border-default-100">
-                    <td className="py-2 text-xs">{user.name}{user.description && <span className="ml-1 text-default-400">（{user.description}）</span>}</td>
-                    <td className="text-xs">{user.email || '—'}</td>
-                    <td className="text-xs">{user.state}</td>
-                    <td className="text-xs">{user.isMfaActivated ? '已啟用' : '未啟用'}</td>
-                    <td className="text-xs">{user.lastLogin ? user.lastLogin.replace('T', ' ').slice(0, 19) : '—'}</td>
-                    <td className="py-2">
-                      <div className="flex flex-wrap gap-1">
-                        <Button size="sm" variant="secondary" onPress={() => { setEditing(user); setEditForm({ email: user.email, description: user.description }) }}>編輯</Button>
-                        <Button size="sm" variant="secondary" onPress={() => runUserAction(user, 'resetPassword')}>重設密碼</Button>
-                        <Button size="sm" variant="secondary" onPress={() => runUserAction(user, 'clearApiKeys')}>清 API Key</Button>
-                        <Button size="sm" variant="danger" onPress={() => runUserAction(user, 'delete')}>刪除</Button>
-                      </div>
-                    </td>
-                  </tr>
+      <Card>
+        <Card.Header>
+          <Card.Title>租戶概覽</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          {loading && !tenancy ? (
+            <p className="py-4 text-center text-sm text-muted">載入中…</p>
+          ) : tenancy ? (
+            <div className="grid gap-4">
+              <div className="grid gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium">{tenancy.name || "（未命名租戶）"}</span>
+                  {planType ? (
+                    <Chip variant="primary">{PLAN_LABELS[planType] || planType}</Chip>
+                  ) : null}
+                  <Button size="sm" variant="secondary" isDisabled={detectingPlan} onPress={() => void detectPlan()}>
+                    {detectingPlan ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                    偵測套餐
+                  </Button>
+                </div>
+                <button
+                  type="button"
+                  className="flex items-center gap-1 text-left font-mono text-xs text-muted hover:text-foreground"
+                  onClick={() => void copyText(tenancy.id)}
+                >
+                  {truncateOcid(tenancy.id)}
+                  <Copy aria-hidden size={12} />
+                </button>
+                {tenancy.description ? (
+                  <p className="text-xs text-muted">{tenancy.description}</p>
+                ) : null}
+                <p className="text-xs text-muted">主區域：{tenancy.homeRegionKey || "—"}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {regions.map(item => (
+                  <Chip key={`${item.region}-${item.regionKey}`} variant={item.isHomeRegion ? "primary" : "soft"}>
+                    {ociRegionLabel(item.region)}{item.isHomeRegion ? "（主）" : ""}
+                  </Chip>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <p className="text-sm text-default-500">{loading ? '載入中…' : '沒有使用者。'}</p>}
-        {editing && (
-          <div className="mt-4 grid gap-3 rounded-xl border border-default-200 p-3 sm:grid-cols-3">
-            <label className="grid gap-1 text-sm"><span className="text-default-600">編輯 {editing.name}：Email</span>
-              <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={editForm.email} onChange={e => setEditForm({ ...editForm, email: e.target.value })} />
-            </label>
-            <label className="grid gap-1 text-sm"><span className="text-default-600">描述</span>
-              <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={editForm.description} onChange={e => setEditForm({ ...editForm, description: e.target.value })} />
-            </label>
-            <div className="flex items-end gap-2">
-              <Button size="sm" onPress={saveEdit}>儲存</Button>
-              <Button size="sm" variant="secondary" onPress={() => setEditing(null)}>取消</Button>
-            </div>
-          </div>
-        )}
-      </Card.Content></Card>
-
-      <Card><Card.Content className="grid gap-4 p-4">
-        <div>
-          <h2 className="text-base font-semibold">Identity Domain 設定</h2>
-          <p className="mt-1 text-xs text-default-500">需要 Identity Domain 管理權限；無權限時僅顯示錯誤訊息，不影響其他 IAM 功能。</p>
-        </div>
-        {settingsError ? <p className="rounded-lg bg-warning-50 px-3 py-2 text-sm text-warning-700">{settingsError}</p> : settings ? (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-sm"><span className="text-default-600">密碼過期天數（0 = 永不過期）</span>
-                <input type="number" min={0} max={99999} className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={passwordDays} onChange={e => setPasswordDays(e.target.value)} />
-              </label>
-              <div className="flex items-end">
-                <Button size="sm" isDisabled={savingSettings} onPress={savePasswordExpiry}>儲存密碼策略</Button>
               </div>
             </div>
-            <label className="grid gap-1 text-sm"><span className="text-default-600">通知收件人（逗號分隔，最多 10 個）</span>
-              <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={recipientsText} onChange={e => setRecipientsText(e.target.value)} />
-            </label>
-            <div className="flex items-center gap-3">
-              <Button size="sm" isDisabled={savingSettings} onPress={saveRecipients}>儲存通知收件人</Button>
-              <span className="break-all text-xs text-default-400">{settings.domainUrl}</span>
+          ) : (
+            <p className="py-4 text-center text-sm text-muted">尚未載入租戶資訊</p>
+          )}
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Card.Title>IAM 使用者（{users.length}）</Card.Title>
+            <Button size="sm" variant="secondary" onPress={() => { setUserForm(EMPTY_USER_FORM); setCreateOpen(true); }}>
+              <Plus aria-hidden size={14} />
+              新增使用者
+            </Button>
+          </div>
+        </Card.Header>
+        <Card.Content>
+          <NoSsr>
+            <Table.Root>
+              <Table.Content aria-label="IAM 使用者">
+                <Table.Header>
+                  <Table.Column>名稱</Table.Column>
+                  <Table.Column>Email</Table.Column>
+                  <Table.Column>狀態</Table.Column>
+                  <Table.Column>MFA</Table.Column>
+                  <Table.Column>建立時間</Table.Column>
+                  <Table.Column>最後登入</Table.Column>
+                  <Table.Column>操作</Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {users.map(user => (
+                    <Table.Row key={user.id}>
+                      <Table.Cell>
+                        <span className="block max-w-[160px] truncate text-sm" title={user.name}>{user.name || "—"}</span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="block max-w-[200px] truncate text-xs" title={user.email}>{user.email || "—"}</span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant={user.state === "ACTIVE" ? "primary" : "secondary"}>{user.state || "—"}</Chip>
+                      </Table.Cell>
+                      <Table.Cell className="text-xs">{user.isMfaActivated ? "已啟用" : "未啟用"}</Table.Cell>
+                      <Table.Cell className="text-xs">{user.timeCreated ? user.timeCreated.slice(0, 10) : "—"}</Table.Cell>
+                      <Table.Cell className="text-xs">{user.lastLogin ? user.lastLogin.slice(0, 10) : "—"}</Table.Cell>
+                      <Table.Cell>
+                        <div className="flex flex-nowrap items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onPress={() => {
+                              setEditTarget(user);
+                              setEditEmail(user.email);
+                              setEditDescription(user.description);
+                            }}
+                          >
+                            編輯
+                          </Button>
+                          <Button size="sm" variant="ghost" onPress={() => setPasswordTarget(user)}>
+                            重置密碼
+                          </Button>
+                          <Button size="sm" variant="ghost" onPress={() => setClearKeyTarget(user)}>
+                            清 API Key
+                          </Button>
+                          <Button size="sm" variant="ghost" aria-label="刪除使用者" onPress={() => setDeleteTarget(user)}>
+                            <Trash2 aria-hidden size={14} className="text-danger" />
+                          </Button>
+                        </div>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.Root>
+          </NoSsr>
+          {users.length === 0 ? (
+            <p className="py-3 text-center text-xs text-muted">{loading ? "載入中…" : "沒有 IAM 使用者"}</p>
+          ) : null}
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title>域設定</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <p className="mb-4 text-xs text-muted">
+            以下屬 Identity Domain 域級設定，需要目前 API Key 具備域管理權限；讀取失敗不影響上方使用者列表。
+          </p>
+          {settingsError ? (
+            <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+              {settingsError}
+            </p>
+          ) : settingsLoading ? (
+            <p className="py-3 text-center text-xs text-muted">載入中…</p>
+          ) : (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-medium">密碼過期策略</p>
+                  <p className="text-xs text-muted">
+                    目前：{currentDays === null ? "未知" : currentDays === 0 ? "永不過期" : `${currentDays} 天`}
+                  </p>
+                </div>
+                <div className="flex items-end gap-2">
+                  <div className="grid flex-1 gap-1">
+                    <Label htmlFor="password-days">天數（0 = 永不過期）</Label>
+                    <Input
+                      id="password-days"
+                      type="number"
+                      min={0}
+                      max={99999}
+                      value={passwordDays}
+                      placeholder="0"
+                      onChange={event => setPasswordDays(event.target.value)}
+                    />
+                  </div>
+                  <Button size="sm" variant="secondary" isDisabled={savingDays} onPress={() => void submitPasswordDays()}>
+                    {savingDays ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                    儲存
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-medium">域通知收件人</p>
+                  <p className="text-xs text-muted">OCI 服務公告的收件 Email（最多 10 個）</p>
+                </div>
+                <div className="space-y-2">
+                  {recipients.length === 0 ? (
+                    <p className="text-xs text-muted">尚未設定收件人</p>
+                  ) : null}
+                  {recipients.map((email, index) => (
+                    <div key={`recipient-${index}`} className="flex items-center gap-2">
+                      <Input
+                        value={email}
+                        placeholder="admin@example.com"
+                        onChange={event => setRecipients(prev => prev.map((item, i) => (i === index ? event.target.value : item)))}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="移除收件人"
+                        onPress={() => setRecipients(prev => prev.filter((_, i) => i !== index))}
+                      >
+                        <Trash2 aria-hidden size={14} />
+                      </Button>
+                    </div>
+                  ))}
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={recipients.length >= 10}
+                      onPress={() => setRecipients(prev => [...prev, ""])}
+                    >
+                      <Plus aria-hidden size={14} />
+                      新增收件人
+                    </Button>
+                    <Button size="sm" variant="secondary" isDisabled={savingRecipients} onPress={() => void submitRecipients()}>
+                      {savingRecipients ? <Loader2 aria-hidden size={14} className="animate-spin" /> : null}
+                      儲存
+                    </Button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </>
-        ) : <p className="text-sm text-default-500">載入 Identity Domain 設定中…</p>}
-      </Card.Content></Card>
+          )}
+        </Card.Content>
+      </Card>
+
+      {/* 新增使用者 */}
+      <ConfirmDialog
+        open={createOpen}
+        onOpenChange={open => { if (!open) setCreateOpen(false); }}
+        title="新增 IAM 使用者"
+        confirmLabel={creating ? "建立中…" : "建立"}
+        pending={creating}
+        onConfirm={() => void submitCreateUser()}
+      >
+        <div className="grid gap-3 text-sm">
+          <div className="grid gap-1">
+            <Label htmlFor="iam-user-name">使用者名稱</Label>
+            <Input
+              id="iam-user-name"
+              value={userForm.name}
+              placeholder="tenant 內唯一"
+              onChange={event => setUserForm(prev => ({ ...prev, name: event.target.value }))}
+            />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor="iam-user-email">Email</Label>
+            <Input
+              id="iam-user-email"
+              type="email"
+              value={userForm.email}
+              placeholder="user@example.com"
+              onChange={event => setUserForm(prev => ({ ...prev, email: event.target.value }))}
+            />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor="iam-user-description">描述（可選）</Label>
+            <Input
+              id="iam-user-description"
+              value={userForm.description}
+              onChange={event => setUserForm(prev => ({ ...prev, description: event.target.value }))}
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-md border border-divider p-3">
+            <div className="space-y-0.5">
+              <Label htmlFor="iam-user-admin" className="text-sm font-medium cursor-pointer">加入 Administrators 群組</Label>
+              <p className="text-xs text-muted">擁有租戶全部權限；不勾選則只建立普通使用者</p>
+            </div>
+            <Switch
+              id="iam-user-admin"
+              checked={userForm.admin}
+              onCheckedChange={value => setUserForm(prev => ({ ...prev, admin: value }))}
+            />
+          </div>
+          <p className="text-xs text-muted">新使用者首次登入需依 OCI 提示設定密碼；此處不產生 API Key。</p>
+        </div>
+      </ConfirmDialog>
+
+      {/* 編輯使用者 */}
+      <ConfirmDialog
+        open={editTarget !== null}
+        onOpenChange={open => { if (!open) setEditTarget(null); }}
+        title={`編輯使用者 · ${editTarget?.name || ""}`}
+        confirmLabel={savingEdit ? "儲存中…" : "儲存"}
+        pending={savingEdit}
+        onConfirm={() => void submitEditUser()}
+      >
+        <div className="grid gap-3 text-sm">
+          <div className="grid gap-1">
+            <Label htmlFor="iam-edit-email">Email</Label>
+            <Input id="iam-edit-email" type="email" value={editEmail} onChange={event => setEditEmail(event.target.value)} />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor="iam-edit-description">描述</Label>
+            <Input id="iam-edit-description" value={editDescription} onChange={event => setEditDescription(event.target.value)} />
+          </div>
+        </div>
+      </ConfirmDialog>
+
+      {/* 重置控制台密碼 */}
+      <ConfirmDialog
+        open={passwordTarget !== null}
+        onOpenChange={open => { if (!open) setPasswordTarget(null); }}
+        title="重置控制台登入密碼"
+        confirmLabel={resetting ? "重置中…" : "重置"}
+        pending={resetting}
+        onConfirm={() => void submitResetPassword()}
+      >
+        {passwordTarget ? (
+          <p className="text-sm">
+            將為「{passwordTarget.name}」產生新的 OCI 控制台登入密碼，僅顯示一次。確定執行？
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      {/* 一次性密碼顯示 */}
+      <ConfirmDialog
+        open={oneTimePassword !== null}
+        onOpenChange={open => { if (!open) setOneTimePassword(null); }}
+        title="新的控制台密碼（僅顯示一次）"
+        confirmLabel="我已保存"
+        onConfirm={() => setOneTimePassword(null)}
+      >
+        {oneTimePassword ? (
+          <div className="grid gap-2 text-sm">
+            <p className="text-xs text-muted">使用者：{oneTimePassword.user}</p>
+            <div className="flex items-center gap-2 rounded-md border border-divider bg-default p-3">
+              <code className="min-w-0 flex-1 break-all font-mono text-xs">{oneTimePassword.password}</code>
+              <Button size="sm" variant="ghost" aria-label="複製密碼" onPress={() => void copyText(oneTimePassword.password)}>
+                <Copy aria-hidden size={14} />
+              </Button>
+            </div>
+            <p className="text-xs text-danger">關閉後無法再次查看；請立即透過安全管道交付使用者。</p>
+          </div>
+        ) : null}
+      </ConfirmDialog>
+
+      {/* 清除 API Key */}
+      <ConfirmDialog
+        open={clearKeyTarget !== null}
+        onOpenChange={open => { if (!open) setClearKeyTarget(null); }}
+        title="清除 API Key"
+        confirmLabel={clearingKeys ? "清除中…" : "清除"}
+        pending={clearingKeys}
+        danger
+        onConfirm={() => void submitClearKeys()}
+      >
+        {clearKeyTarget ? (
+          <p className="text-sm">
+            將刪除「{clearKeyTarget.name}」的所有 API Key。使用這些 Key 的整合會立即失效，且不可恢復。確定執行？
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      {/* 刪除使用者 */}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={open => { if (!open) setDeleteTarget(null); }}
+        title="刪除 IAM 使用者"
+        confirmLabel={deleting ? "刪除中…" : "刪除"}
+        pending={deleting}
+        danger
+        onConfirm={() => void submitDeleteUser()}
+      >
+        {deleteTarget ? (
+          <p className="text-sm">
+            將刪除「{deleteTarget.name}」的 OCI IAM 帳號，該使用者將無法登入 OCI 控制台。確定執行？
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </div>
-  )
+  );
 }
