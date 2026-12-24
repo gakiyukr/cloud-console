@@ -8,6 +8,7 @@ import EmergencyPage from './pages/Emergency'
 import Ec2Page from './pages/Ec2'
 import LightsailPage from './pages/Lightsail'
 import InstancesPage from './pages/Instances'
+import AliyunPage from './pages/Aliyun'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -36,6 +37,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/ec2" element={<Ec2Page />} />
           <Route path="/lightsail" element={<LightsailPage />} />
           <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/aliyun" element={<AliyunPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />
         </Route>

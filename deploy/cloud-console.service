@@ -10,6 +10,8 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/cloud-console
 EnvironmentFile=/etc/cloud-console.env
+# 阿里雲守護資料（config.json/state.json/logs/backups）預設在 /opt/cloud-console/guardhome；
+# 可用 ALIYUN_GUARD_HOME 覆寫，並確認 ReadWritePaths 涵蓋該目錄。
 ExecStart=/opt/cloud-console/cloud-console serve
 Restart=always
 RestartSec=5

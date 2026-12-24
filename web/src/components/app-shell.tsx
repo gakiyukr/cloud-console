@@ -57,6 +57,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: "aliyun",
+    label: "阿里雲",
+    items: [
+      { href: "/aliyun", label: "守護與實例", icon: Cloud },
+    ],
+  },
+  {
     id: "admin",
     label: "管理",
     items: [

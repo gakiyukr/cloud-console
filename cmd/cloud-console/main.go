@@ -13,11 +13,18 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
+	guardaliyun "github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
+	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
+	guardcore "github.com/gakiyukr/cloud-console/internal/aliyunguard/guard"
+	guardlogging "github.com/gakiyukr/cloud-console/internal/aliyunguard/logging"
+	guardtgbot "github.com/gakiyukr/cloud-console/internal/aliyunguard/tgbot"
 	"github.com/gakiyukr/cloud-console/internal/auth"
 	appconfig "github.com/gakiyukr/cloud-console/internal/config"
 	appcrypto "github.com/gakiyukr/cloud-console/internal/crypto"
@@ -64,11 +71,45 @@ func serve(cfg appconfig.Config) {
 	}
 	defer conn.Close()
 
+	// 阿里雲守護使用獨立 guard home，避免與 console 的 SQLite/日誌混用。
+	guardHome := os.Getenv("ALIYUN_GUARD_HOME")
+	if guardHome == "" {
+		guardHome = filepath.Join(filepath.Dir(cfg.DBPath), "guardhome")
+	}
+	if err := os.MkdirAll(filepath.Join(guardHome, "logs"), 0o700); err != nil {
+		log.Fatalf("建立 guard home 失敗: %v", err)
+	}
+	guardPaths := guardconfig.Paths{
+		Config: filepath.Join(guardHome, "config.json"),
+		State:  filepath.Join(guardHome, "state.json"),
+	}
+	guardRotate := guardlogging.New(filepath.Join(guardHome, "logs", "guard.log"), 14)
+	guardcore.Logger = guardlogging.NewLeveled(os.Stdout, guardRotate)
+	guardaliyun.LogWarning = guardcore.Logger.Warningf
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if guardEnabled() {
+		go func() {
+			if err := guardcore.RunDaemonContext(ctx, guardPaths); err != nil {
+				log.Printf("阿里雲守護結束: %v", err)
+			}
+		}()
+		go func() {
+			if err := guardtgbot.RunContext(ctx, guardPaths); err != nil {
+				log.Printf("Telegram Bot 控制結束: %v", err)
+			}
+		}()
+		log.Printf("阿里雲守護已啟動（guard home: %s）", guardHome)
+	}
+
 	handler := httpapi.New(httpapi.Deps{
-		DB:     conn,
-		Config: cfg,
-		Key:    key,
-		Now:    time.Now,
+		DB:         conn,
+		Config:     cfg,
+		Key:        key,
+		Now:        time.Now,
+		GuardPaths: guardPaths,
 		AWSFactory: func(ctx context.Context, account store.AWSAccount) (httpapi.AWSClient, error) {
 			plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
 			if err != nil {
@@ -109,13 +150,11 @@ func serve(cfg appconfig.Config) {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
-		<-stop
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = server.Shutdown(ctx)
+		_ = server.Shutdown(shutdownCtx)
 	}()
 	log.Printf("cloud-console 已啟動: %s（DB: %s）", cfg.Addr, cfg.DBPath)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -219,3 +258,16 @@ version                     顯示版本
 
 // 保留 sql 匯入給未來 migration 工具。
 var _ *sql.DB
+
+// guardEnabled 讀取 ALIYUN_GUARD_ENABLED，預設啟用。
+func guardEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("ALIYUN_GUARD_ENABLED"))
+	if value == "" {
+		return true
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return true
+	}
+	return parsed
+}

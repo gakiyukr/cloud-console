@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
 	"github.com/gakiyukr/cloud-console/internal/auth"
 	"github.com/gakiyukr/cloud-console/internal/config"
 	"github.com/gakiyukr/cloud-console/internal/providers/aws"
@@ -48,6 +49,7 @@ type Deps struct {
 	Config     config.Config
 	Key        []byte
 	Now        func() time.Time
+	GuardPaths guardconfig.Paths
 	AWSFactory func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
 	OCIFactory func(account store.OCIAccount) (OCIClient, error)
 }
@@ -97,6 +99,20 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))
 	mux.HandleFunc("POST /api/instances/{id}/action", s.mutation(s.handleInstanceAction))
 	mux.HandleFunc("GET /api/logs", s.protected(s.handleLogs))
+
+	// 阿里雲守護（M2）：與 console 共用 session，資料在獨立 guard home。
+	mux.HandleFunc("GET /api/guard/status", s.protected(s.handleGuardStatus))
+	mux.HandleFunc("GET /api/guard/instances", s.protected(s.handleGuardInstances))
+	mux.HandleFunc("POST /api/guard/instances", s.mutation(s.handleGuardInstanceCreate))
+	mux.HandleFunc("PUT /api/guard/instances/{index}", s.mutation(s.handleGuardInstanceUpdate))
+	mux.HandleFunc("DELETE /api/guard/instances/{index}", s.mutation(s.handleGuardInstanceDelete))
+	mux.HandleFunc("POST /api/guard/instances/{index}/pause", s.mutation(s.handleGuardInstancePause))
+	mux.HandleFunc("POST /api/guard/instances/{index}/schedule", s.mutation(s.handleGuardInstanceSchedule))
+	mux.HandleFunc("POST /api/guard/instances/{index}/power", s.mutation(s.handleGuardInstancePower))
+	mux.HandleFunc("POST /api/guard/run", s.mutation(s.handleGuardRun))
+	mux.HandleFunc("GET /api/guard/logs", s.protected(s.handleGuardLogs))
+	mux.HandleFunc("GET /api/guard/settings", s.protected(s.handleGuardSettingsGet))
+	mux.HandleFunc("PUT /api/guard/settings", s.mutation(s.handleGuardSettingsPut))
 
 	mux.HandleFunc("GET /", s.handleSPA)
 	return mux

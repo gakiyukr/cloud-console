@@ -1,19 +1,20 @@
-# Cloud Console（Go 版）
+# Cloud Console（Go 版，M2）
 
-`go` 分支的 Cloud Console：把原本的 Next.js/Cloudflare Worker 控制台改寫為 **Go 單 binary + SQLite + 內嵌 React SPA**。`main` 分支保留原本的 TypeScript/Worker 版，可隨時回滾；`next-app/` 為舊版原始碼參考。
+`go` 分支的 Cloud Console：把原本的 Next.js/Cloudflare Worker 控制台改寫為 **Go 單 binary + SQLite + 內嵌 React SPA**，並在 M2 把阿里雲 ECS/CDT 守護與 Telegram Bot 併入同一個進程。`main` 分支保留原本的 TypeScript/Worker 版，可隨時回滾；`next-app/` 為舊版原始碼參考。
 
-## M1 功能
+## M2 功能
 
 - **認證**：authentik OIDC（Authorization Code + PKCE S256 + nonce + state 單次消費）、伺服器端 session（DB 只存 SHA-256）、CSRF 同步器 token、Origin 檢查、CLI 一次性應急登入。
 - **帳號**：AWS 與 OCI 帳號 CRUD，憑證以 AES-256-GCM 加密存 SQLite；AAD 沿用舊版 `aws-console-credentials:v1` / `oci-console-credentials:v1`，可直接解密既有 D1 密文。
 - **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止。
 - **OCI**：執行個體清單（多帳號／多區域快取）、單台查詢、五種電源操作。
 - **日誌**：操作稽核與查詢。
-- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；M1 頁面為登入、EC2、Lightsail、OCI 執行個體、帳號管理、操作日誌。
+- **阿里雲守護**：與 console 同進程運行 `RunDaemonContext` 與 Telegram Bot；獨立 `guardhome/` 保存 config.json、state.json、heartbeat.json、cycle.lock、logs 與 backups；網頁提供狀態、實例 CRUD、開關機、排程、暫停、立即檢測、設定與日誌。
+- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、OCI 執行個體、阿里雲守護、帳號管理、操作日誌。
 
-### M1 尚未包含
+### 尚未包含（M3 後續）
 
-阿里雲 ECS/CDT 守護與 Telegram Bot（M2 併入）、EC2/Lightsail/OCI 部署與 SSE、EC2 VPC／安全組／ENI／Wavelength、OCI 網路／IAM／租戶／監控／成本／保留 IP、換 IP／IPv6／防火牆／root 密碼、分享連結、DDNS、Captcha、代理池、SSH 公鑰。
+EC2/Lightsail/OCI 部署與 SSE、EC2 VPC／安全組／ENI／Wavelength、OCI 網路／IAM／租戶／監控／成本／保留 IP、換 IP／IPv6／防火牆／root 密碼、分享連結、DDNS、Captcha、代理池、SSH 公鑰。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 
@@ -41,6 +42,8 @@ go build -trimpath -ldflags "-s -w" -o dist/cloud-console ./cmd/cloud-console
 | `ADDR` | 否 | 監聽位址，預設 `:8787` |
 | `BASE_URL` | 否 | 對外網址，預設 `http://127.0.0.1:8787`；OIDC callback 由此推導 |
 | `COOKIE_SECURE` | 否 | 預設 `true`；本機 HTTP 開發設 `false` |
+| `ALIYUN_GUARD_ENABLED` | 否 | 預設 `true`；設為 `false` 可只跑多雲控制台 |
+| `ALIYUN_GUARD_HOME` | 否 | 守護資料目錄，預設 `<DB 目錄>/guardhome` |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_OWNER_EMAIL` | 否 | 未寫入 `sso_config` 時的備援設定 |
 | `OIDC_REDIRECT_URL` | 否 | 覆寫 callback URL |
 | `OIDC_SCOPES` | 否 | 預設 `openid profile email` |
@@ -96,12 +99,22 @@ cd web && pnpm typecheck && pnpm build
 
 `deploy/cloud-console.service` 為 systemd 模板。將 binary 與設定放到 `/opt/cloud-console`，環境檔 `/etc/cloud-console.env`，再 `systemctl enable --now cloud-console`。前端已內嵌於 binary，不需另外部署 `web/dist`。
 
-## M2：併入阿里雲守護
+## 阿里雲守護（M2）
 
-阿里雲守護會使用獨立 `guardhome/`（`config.json`、`state.json`、`heartbeat.json`、`cycle.lock`、`logs/`、`backups/`），以 context 化生命週期與 console 共用進程；guard 面板掛在 `/api/guard/*`，避免與 console 的 `/api/session`、`/api/logs` 衝突。**不可同時運行舊 `aliyun-guard-go` 與新 console 的 guard 部分**，兩者會搶 `cycle.lock` 與 Telegram `getUpdates` offset。
+守護使用獨立 `guardhome/`（`config.json`、`state.json`、`heartbeat.json`、`cycle.lock`、`logs/`、`backups/`），由 `serve` 以 context 化生命週期啟動；API 掛在 `/api/guard/*`，與 console 的 `/api/session`、`/api/logs` 不衝突。
+
+- `GET /api/guard/status`：檢測摘要與每實例狀態。
+- `GET/POST/PUT/DELETE /api/guard/instances...`：守護實例 CRUD。
+- `POST /api/guard/instances/{index}/power`：手動開關機（經 `guard.ControlInstance`）。
+- `POST /api/guard/instances/{index}/schedule`：每日排程。
+- `POST /api/guard/run`：立即檢測（cycle lock）。
+- `GET/PUT /api/guard/settings`：檢測間隔、帳單快取、通知模式。
+- `GET /api/guard/logs`：守護主日誌。
+
+**遷移注意**：先停止舊 `aliyun-guard.service`，再啟動 cloud-console。兩者同時運行會搶 `cycle.lock` 與 Telegram `getUpdates` offset。若沿用舊資料，將舊 `/opt/aliyun-guard` 的 `config.json`、`state.json`、`logs/`、`backups/` 複製到 `ALIYUN_GUARD_HOME` 即可（config/state 契約不變）。
 
 ## 分支
 
-- `go`（默認）：本 Go 實作。
+- `go`（默認）：本 Go 實作（M2）。
 - `main`：原 Next.js + Cloudflare Worker 版，保留回滾。
 - `next-app/`：舊版原始碼，僅供對照。
