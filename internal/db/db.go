@@ -1,0 +1,68 @@
+// Package db 開啟 SQLite 並套用內嵌 migration。
+package db
+
+import (
+	"database/sql"
+	"embed"
+	"fmt"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// Open 建立 SQLite 連線並設定與舊 D1 行為一致的 PRAGMA。
+func Open(path string) (*sql.DB, error) {
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if err := Migrate(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Migrate 以 PRAGMA user_version 做簡單版本控制；目前只有 v1。
+func Migrate(conn *sql.DB) error {
+	var version int
+	if err := conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version >= 1 {
+		return nil
+	}
+	script, err := migrations.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		return err
+	}
+	for _, statement := range splitStatements(string(script)) {
+		if _, err := conn.Exec(statement); err != nil {
+			return fmt.Errorf("套用 migration 失敗: %w", err)
+		}
+	}
+	_, err = conn.Exec("PRAGMA user_version = 1")
+	return err
+}
+
+// splitStatements 以分號切分 SQL；migration 內沒有含分號的字串常值。
+func splitStatements(script string) []string {
+	var out []string
+	for _, part := range strings.Split(script, ";") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") && !strings.Contains(trimmed, "\n") {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return out
+}

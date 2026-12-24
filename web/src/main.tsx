@@ -1,0 +1,46 @@
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { ToastProvider } from './components/toast-provider'
+import { ConsoleLayout } from './ConsoleLayout'
+import LoginPage from './pages/Login'
+import EmergencyPage from './pages/Emergency'
+import Ec2Page from './pages/Ec2'
+import LightsailPage from './pages/Lightsail'
+import InstancesPage from './pages/Instances'
+import AccountsPage from './pages/Accounts'
+import LogsPage from './pages/Logs'
+import './styles.css'
+
+function NotFound() {
+  return (
+    <div className="grid min-h-dvh place-items-center">
+      <div className="text-center">
+        <p className="text-sm text-default-500">404</p>
+        <h1 className="mt-2 text-xl font-semibold">頁面不存在</h1>
+        <a className="mt-4 inline-block text-sm underline" href="/ec2">返回 EC2</a>
+      </div>
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <ToastProvider />
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/emergency" element={<EmergencyPage />} />
+        <Route element={<ConsoleLayout />}>
+          <Route path="/" element={<Navigate to="/ec2" replace />} />
+          <Route path="/ec2" element={<Ec2Page />} />
+          <Route path="/lightsail" element={<LightsailPage />} />
+          <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/accounts" element={<AccountsPage />} />
+          <Route path="/logs" element={<LogsPage />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  </StrictMode>,
+)

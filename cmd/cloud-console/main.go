@@ -1,0 +1,221 @@
+// cloud-console：Go 單 binary 的多雲控制台。
+// M1 提供 OIDC/session、AWS EC2/Lightsail、OCI 電源與操作日誌；
+// 阿里雲守護將於 M2 以獨立 guard home 併入。
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/gakiyukr/cloud-console/internal/auth"
+	appconfig "github.com/gakiyukr/cloud-console/internal/config"
+	appcrypto "github.com/gakiyukr/cloud-console/internal/crypto"
+	"github.com/gakiyukr/cloud-console/internal/db"
+	"github.com/gakiyukr/cloud-console/internal/httpapi"
+	"github.com/gakiyukr/cloud-console/internal/providers/aws"
+	"github.com/gakiyukr/cloud-console/internal/providers/oci"
+	"github.com/gakiyukr/cloud-console/internal/store"
+)
+
+const version = "0.2.0-go.1"
+
+func main() {
+	log.SetFlags(log.LstdFlags)
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cfg, err := appconfig.Load()
+	if err != nil {
+		log.Fatalf("設定載入失敗: %v", err)
+	}
+	switch os.Args[1] {
+	case "serve":
+		serve(cfg)
+	case "admin":
+		admin(cfg, os.Args[2:])
+	case "version":
+		fmt.Println("cloud-console", version)
+	default:
+		usage()
+		os.Exit(2)
+	}
+}
+
+func serve(cfg appconfig.Config) {
+	key, err := appcrypto.DecodeKey(cfg.EncryptionKey)
+	if err != nil {
+		log.Fatalf("憑證主金鑰無效: %v", err)
+	}
+	conn, err := db.Open(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("開啟資料庫失敗: %v", err)
+	}
+	defer conn.Close()
+
+	handler := httpapi.New(httpapi.Deps{
+		DB:     conn,
+		Config: cfg,
+		Key:    key,
+		Now:    time.Now,
+		AWSFactory: func(ctx context.Context, account store.AWSAccount) (httpapi.AWSClient, error) {
+			plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
+			if err != nil {
+				return nil, err
+			}
+			var creds struct {
+				AccessKeyID     string `json:"accessKeyId"`
+				SecretAccessKey string `json:"secretAccessKey"`
+				SessionToken    string `json:"sessionToken"`
+			}
+			if err := json.Unmarshal(plain, &creds); err != nil {
+				return nil, err
+			}
+			return aws.New(ctx, aws.Credentials{
+				AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, SessionToken: creds.SessionToken,
+			})
+		},
+		OCIFactory: func(account store.OCIAccount) (httpapi.OCIClient, error) {
+			plain, err := appcrypto.Decrypt(key, account.KeyCiphertext, account.KeyIV, appcrypto.OCIAAD)
+			if err != nil {
+				return nil, err
+			}
+			var creds struct {
+				PrivateKeyPEM string `json:"privateKeyPem"`
+			}
+			if err := json.Unmarshal(plain, &creds); err != nil {
+				return nil, err
+			}
+			return oci.New(oci.Credentials{
+				TenancyOCID: account.TenancyOCID, UserOCID: account.UserOCID,
+				Fingerprint: account.Fingerprint, Region: account.Region, PrivateKeyPEM: creds.PrivateKeyPEM,
+			})
+		},
+	})
+
+	server := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	}()
+	log.Printf("cloud-console 已啟動: %s（DB: %s）", cfg.Addr, cfg.DBPath)
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("HTTP 服務結束: %v", err)
+	}
+}
+
+func admin(cfg appconfig.Config, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "用法: cloud-console admin <emergency-login|emergency-revoke|set-oidc|reset-sub>")
+		os.Exit(2)
+	}
+	key, err := appcrypto.DecodeKey(cfg.EncryptionKey)
+	if err != nil {
+		log.Fatalf("憑證主金鑰無效: %v", err)
+	}
+	conn, err := db.Open(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("開啟資料庫失敗: %v", err)
+	}
+	defer conn.Close()
+
+	switch args[0] {
+	case "emergency-login":
+		fs := flag.NewFlagSet("emergency-login", flag.ExitOnError)
+		ttl := fs.Duration("ttl", 10*time.Minute, "token 有效期（上限 60 分鐘）")
+		baseURL := fs.String("base-url", cfg.BaseURL, "對外網址")
+		_ = fs.Parse(args[1:])
+		if *ttl <= 0 || *ttl > time.Hour {
+			log.Fatalf("ttl 必須介於 1 秒與 60 分鐘")
+		}
+		token, meta, err := auth.CreateEmergencyToken(conn, *ttl, time.Now())
+		if err != nil {
+			log.Fatalf("建立應急 token 失敗: %v", err)
+		}
+		fmt.Printf("%s/emergency#%s\n", strings.TrimRight(*baseURL, "/"), token)
+		fmt.Fprintf(os.Stderr, "token id=%s，到期=%s（只顯示一次）\n", meta.ID, time.UnixMilli(meta.ExpiresAt).Format(time.RFC3339))
+	case "emergency-revoke":
+		count, err := auth.RevokeAllEmergencyTokens(conn, time.Now())
+		if err != nil {
+			log.Fatalf("撤銷失敗: %v", err)
+		}
+		sessionCount, _ := auth.RevokeAllEmergency(conn, time.Now())
+		fmt.Printf("已撤銷 %d 個未使用 token、%d 個應急 session\n", count, sessionCount)
+	case "set-oidc":
+		fs := flag.NewFlagSet("set-oidc", flag.ExitOnError)
+		issuer := fs.String("issuer", "", "OIDC issuer（含結尾斜線需與 IdP 一致）")
+		clientID := fs.String("client-id", "", "Client ID")
+		clientSecret := fs.String("client-secret", "", "Client Secret")
+		ownerEmail := fs.String("owner-email", "", "允許登入的 owner email")
+		redirectURL := fs.String("redirect-url", "", "Callback URL（空值用 BASE_URL + /api/auth/callback）")
+		scopes := fs.String("scopes", "openid profile email", "Scopes")
+		_ = fs.Parse(args[1:])
+		if *issuer == "" || *clientID == "" || *clientSecret == "" || *ownerEmail == "" {
+			log.Fatalf("issuer、client-id、client-secret、owner-email 為必填")
+		}
+		ciphertext, iv, err := appcrypto.Encrypt(key, []byte(*clientSecret), appcrypto.OIDCSecretAAD)
+		if err != nil {
+			log.Fatalf("加密 client secret 失敗: %v", err)
+		}
+		_, err = conn.Exec(`INSERT INTO sso_config
+			(id, issuer, client_id, client_secret_ciphertext, client_secret_iv, allowed_email,
+			 enabled, owner_email, scopes, redirect_url)
+			VALUES (1, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				issuer=excluded.issuer, client_id=excluded.client_id,
+				client_secret_ciphertext=excluded.client_secret_ciphertext, client_secret_iv=excluded.client_secret_iv,
+				owner_email=excluded.owner_email, allowed_email=excluded.allowed_email,
+				scopes=excluded.scopes, redirect_url=excluded.redirect_url,
+				enabled=1, updated_at=datetime('now')`,
+			*issuer, *clientID, ciphertext, iv, strings.ToLower(strings.TrimSpace(*ownerEmail)),
+			strings.ToLower(strings.TrimSpace(*ownerEmail)), *scopes, *redirectURL)
+		if err != nil {
+			log.Fatalf("寫入 SSO 設定失敗: %v", err)
+		}
+		fmt.Println("SSO 設定已寫入 sso_config（owner_sub 保留原值）")
+	case "reset-sub":
+		result, err := conn.Exec(`UPDATE sso_config SET owner_sub = '', updated_at = datetime('now') WHERE id = 1`)
+		if err != nil {
+			log.Fatalf("清除 owner_sub 失敗: %v", err)
+		}
+		rows, _ := result.RowsAffected()
+		fmt.Printf("已清除 owner_sub（%d 列）\n", rows)
+	default:
+		fmt.Fprintf(os.Stderr, "未知的 admin 子命令: %s\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func usage() {
+	fmt.Print(`用法: cloud-console <命令>
+
+serve                       啟動 HTTP 服務（OIDC + 多雲 API + SPA）
+admin emergency-login       產生一次性應急登入連結
+admin emergency-revoke      撤銷所有未使用應急 token 與 session
+admin set-oidc              寫入 OIDC/SSO 設定
+admin reset-sub             清除 owner_sub 鎖定
+version                     顯示版本
+`)
+}
+
+// 保留 sql 匯入給未來 migration 工具。
+var _ *sql.DB

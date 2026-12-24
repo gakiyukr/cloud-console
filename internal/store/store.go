@@ -1,0 +1,708 @@
+// Package store 封裝 SQLite CRUD；欄位名與舊 D1 查詢保持一致。
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type AWSAccount struct {
+	ID                   int64   `json:"id"`
+	Name                 string  `json:"name"`
+	CredentialCiphertext string  `json:"-"`
+	CredentialIV         string  `json:"-"`
+	AccessKeyHint        string  `json:"accessKeyHint"`
+	EncryptionKeyVersion int     `json:"encryptionKeyVersion"`
+	Enabled              bool    `json:"enabled"`
+	IsDefault            bool    `json:"isDefault"`
+	ProxyID              *int64  `json:"proxyId"`
+	LastVerifiedAt       *string `json:"lastVerifiedAt"`
+	CreatedAt            string  `json:"createdAt"`
+	UpdatedAt            string  `json:"updatedAt"`
+}
+
+type OCIAccount struct {
+	ID                   int64   `json:"id"`
+	Name                 string  `json:"name"`
+	TenancyOCID          string  `json:"tenancyOcid"`
+	UserOCID             string  `json:"userOcid"`
+	Fingerprint          string  `json:"fingerprint"`
+	Region               string  `json:"region"`
+	CompartmentOCID      string  `json:"compartmentOcid"`
+	KeyCiphertext        string  `json:"-"`
+	KeyIV                string  `json:"-"`
+	KeyHint              string  `json:"keyHint"`
+	EncryptionKeyVersion int     `json:"encryptionKeyVersion"`
+	Enabled              bool    `json:"enabled"`
+	IsDefault            bool    `json:"isDefault"`
+	ProxyID              *int64  `json:"proxyId"`
+	PlanType             *string `json:"planType"`
+	LastVerifiedAt       *string `json:"lastVerifiedAt"`
+	CreatedAt            string  `json:"createdAt"`
+	UpdatedAt            string  `json:"updatedAt"`
+}
+
+type Machine struct {
+	ID           int64  `json:"id"`
+	AWSAccountID *int64 `json:"awsAccountId"`
+	Region       string `json:"region"`
+	InstanceID   string `json:"instanceId"`
+	Name         string `json:"name"`
+	Platform     string `json:"platform"`
+	IsWavelength bool   `json:"isWavelength"`
+	CreatedAt    string `json:"createdAt"`
+}
+
+type OperationLog struct {
+	ID           int64   `json:"id"`
+	CreatedAt    string  `json:"createdAt"`
+	Action       string  `json:"action"`
+	Region       *string `json:"region"`
+	InstanceID   *string `json:"instanceId"`
+	Status       string  `json:"status"`
+	Detail       *string `json:"detail"`
+	AWSAccountID *int64  `json:"awsAccountId"`
+	OCIAccountID *int64  `json:"ociAccountId"`
+	DisplayName  *string `json:"displayName"`
+}
+
+type OCIInstance struct {
+	ID                 string  `json:"id"`
+	AccountID          int64   `json:"-"`
+	Region             string  `json:"region"`
+	DisplayName        string  `json:"displayName"`
+	LifecycleState     string  `json:"lifecycleState"`
+	Shape              string  `json:"shape"`
+	AvailabilityDomain string  `json:"availabilityDomain"`
+	TimeCreated        *string `json:"timeCreated"`
+	PublicIP           *string `json:"publicIp"`
+	IPv6Address        *string `json:"ipv6Address"`
+	CachedAt           string  `json:"cachedAt"`
+}
+
+type Region struct {
+	Region    string `json:"region"`
+	RegionKey string `json:"regionKey,omitempty"`
+	IsHome    bool   `json:"isHomeRegion,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Refreshed string `json:"refreshedAt,omitempty"`
+}
+
+// ---------- AWS accounts ----------
+
+func ListAWSAccounts(conn *sql.DB) ([]AWSAccount, error) {
+	rows, err := conn.Query(`SELECT id, name, credential_ciphertext, credential_iv, access_key_hint,
+		encryption_key_version, enabled, is_default, proxy_id, last_verified_at, created_at, updated_at
+		FROM aws_accounts ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AWSAccount
+	for rows.Next() {
+		account, err := scanAWSAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, account)
+	}
+	return out, rows.Err()
+}
+
+func GetAWSAccount(conn *sql.DB, id int64) (*AWSAccount, error) {
+	row := conn.QueryRow(`SELECT id, name, credential_ciphertext, credential_iv, access_key_hint,
+		encryption_key_version, enabled, is_default, proxy_id, last_verified_at, created_at, updated_at
+		FROM aws_accounts WHERE id = ?`, id)
+	account, err := scanAWSAccount(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+func GetDefaultAWSAccount(conn *sql.DB) (*AWSAccount, error) {
+	row := conn.QueryRow(`SELECT id, name, credential_ciphertext, credential_iv, access_key_hint,
+		encryption_key_version, enabled, is_default, proxy_id, last_verified_at, created_at, updated_at
+		FROM aws_accounts WHERE is_default = 1`)
+	account, err := scanAWSAccount(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanAWSAccount(row rowScanner) (AWSAccount, error) {
+	var a AWSAccount
+	var proxyID sql.NullInt64
+	var enabled, isDefault int
+	err := row.Scan(&a.ID, &a.Name, &a.CredentialCiphertext, &a.CredentialIV, &a.AccessKeyHint,
+		&a.EncryptionKeyVersion, &enabled, &isDefault, &proxyID, &a.LastVerifiedAt, &a.CreatedAt, &a.UpdatedAt)
+	a.Enabled = enabled != 0
+	a.IsDefault = isDefault != 0
+	a.ProxyID = nullableInt(proxyID)
+	return a, err
+}
+
+type NewAWSAccount struct {
+	Name                 string
+	CredentialCiphertext string
+	CredentialIV         string
+	AccessKeyHint        string
+	EncryptionKeyVersion int
+	Enabled              bool
+	IsDefault            bool
+}
+
+func CreateAWSAccount(conn *sql.DB, in NewAWSAccount) (int64, error) {
+	tx, err := conn.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM aws_accounts`).Scan(&count); err != nil {
+		return 0, err
+	}
+	isDefault := in.IsDefault || count == 0
+	if count == 0 && !in.Enabled {
+		return 0, fmt.Errorf("第一個 AWS 帳號必須保持啟用")
+	}
+	if isDefault {
+		if _, err := tx.Exec(`UPDATE aws_accounts SET is_default = 0 WHERE is_default = 1`); err != nil {
+			return 0, err
+		}
+	}
+	result, err := tx.Exec(`INSERT INTO aws_accounts
+		(name, credential_ciphertext, credential_iv, access_key_hint, encryption_key_version, enabled, is_default)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		in.Name, in.CredentialCiphertext, in.CredentialIV, in.AccessKeyHint, in.EncryptionKeyVersion,
+		boolInt(in.Enabled), boolInt(isDefault))
+	if err != nil {
+		return 0, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		_, _ = tx.Exec(`UPDATE machines SET aws_account_id = ? WHERE aws_account_id IS NULL`, id)
+	}
+	return id, tx.Commit()
+}
+
+type AWSAccountUpdate struct {
+	Name                 string
+	CredentialCiphertext string
+	CredentialIV         string
+	AccessKeyHint        string
+	EncryptionKeyVersion int
+	Enabled              bool
+	IsDefault            bool
+}
+
+func UpdateAWSAccount(conn *sql.DB, id int64, in AWSAccountUpdate) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if in.IsDefault {
+		if _, err := tx.Exec(`UPDATE aws_accounts SET is_default = 0 WHERE is_default = 1`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`UPDATE aws_accounts SET name = ?, credential_ciphertext = ?, credential_iv = ?,
+		access_key_hint = ?, encryption_key_version = ?, enabled = ?, is_default = ?, updated_at = datetime('now')
+		WHERE id = ?`,
+		in.Name, in.CredentialCiphertext, in.CredentialIV, in.AccessKeyHint, in.EncryptionKeyVersion,
+		boolInt(in.Enabled), boolInt(in.IsDefault), id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func DeleteAWSAccount(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`DELETE FROM aws_accounts WHERE id = ?`, id)
+	return err
+}
+
+func MarkAWSVerified(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`UPDATE aws_accounts SET last_verified_at = datetime('now') WHERE id = ?`, id)
+	return err
+}
+
+// ---------- OCI accounts ----------
+
+func ListOCIAccounts(conn *sql.DB) ([]OCIAccount, error) {
+	rows, err := conn.Query(`SELECT id, name, tenancy_ocid, user_ocid, fingerprint, region, compartment_ocid,
+		key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default, proxy_id, plan_type,
+		last_verified_at, created_at, updated_at FROM oci_accounts ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OCIAccount
+	for rows.Next() {
+		account, err := scanOCIAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, account)
+	}
+	return out, rows.Err()
+}
+
+func GetOCIAccount(conn *sql.DB, id int64) (*OCIAccount, error) {
+	row := conn.QueryRow(`SELECT id, name, tenancy_ocid, user_ocid, fingerprint, region, compartment_ocid,
+		key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default, proxy_id, plan_type,
+		last_verified_at, created_at, updated_at FROM oci_accounts WHERE id = ?`, id)
+	account, err := scanOCIAccount(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+func GetDefaultOCIAccount(conn *sql.DB) (*OCIAccount, error) {
+	row := conn.QueryRow(`SELECT id, name, tenancy_ocid, user_ocid, fingerprint, region, compartment_ocid,
+		key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default, proxy_id, plan_type,
+		last_verified_at, created_at, updated_at FROM oci_accounts WHERE is_default = 1`)
+	account, err := scanOCIAccount(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+func scanOCIAccount(row rowScanner) (OCIAccount, error) {
+	var a OCIAccount
+	var proxyID sql.NullInt64
+	var enabled, isDefault int
+	err := row.Scan(&a.ID, &a.Name, &a.TenancyOCID, &a.UserOCID, &a.Fingerprint, &a.Region, &a.CompartmentOCID,
+		&a.KeyCiphertext, &a.KeyIV, &a.KeyHint, &a.EncryptionKeyVersion, &enabled, &isDefault, &proxyID, &a.PlanType,
+		&a.LastVerifiedAt, &a.CreatedAt, &a.UpdatedAt)
+	a.Enabled = enabled != 0
+	a.IsDefault = isDefault != 0
+	a.ProxyID = nullableInt(proxyID)
+	return a, err
+}
+
+type NewOCIAccount struct {
+	Name                 string
+	TenancyOCID          string
+	UserOCID             string
+	Fingerprint          string
+	Region               string
+	CompartmentOCID      string
+	KeyCiphertext        string
+	KeyIV                string
+	KeyHint              string
+	EncryptionKeyVersion int
+	Enabled              bool
+	IsDefault            bool
+}
+
+func CreateOCIAccount(conn *sql.DB, in NewOCIAccount) (int64, error) {
+	tx, err := conn.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM oci_accounts`).Scan(&count); err != nil {
+		return 0, err
+	}
+	isDefault := in.IsDefault || count == 0
+	if count == 0 && !in.Enabled {
+		return 0, fmt.Errorf("第一個 OCI 帳號必須保持啟用")
+	}
+	if isDefault {
+		if _, err := tx.Exec(`UPDATE oci_accounts SET is_default = 0 WHERE is_default = 1`); err != nil {
+			return 0, err
+		}
+	}
+	result, err := tx.Exec(`INSERT INTO oci_accounts
+		(name, tenancy_ocid, user_ocid, fingerprint, region, compartment_ocid,
+		 key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.Name, in.TenancyOCID, in.UserOCID, in.Fingerprint, in.Region, in.CompartmentOCID,
+		in.KeyCiphertext, in.KeyIV, in.KeyHint, in.EncryptionKeyVersion, boolInt(in.Enabled), boolInt(isDefault))
+	if err != nil {
+		return 0, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+type OCIAccountUpdate struct {
+	Name            string
+	TenancyOCID     string
+	UserOCID        string
+	Fingerprint     string
+	Region          string
+	CompartmentOCID string
+	KeyCiphertext   string
+	KeyIV           string
+	KeyHint         string
+	Enabled         bool
+	IsDefault       bool
+}
+
+func UpdateOCIAccount(conn *sql.DB, id int64, in OCIAccountUpdate) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if in.IsDefault {
+		if _, err := tx.Exec(`UPDATE oci_accounts SET is_default = 0 WHERE is_default = 1`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`UPDATE oci_accounts SET name = ?, tenancy_ocid = ?, user_ocid = ?, fingerprint = ?,
+		region = ?, compartment_ocid = ?, key_ciphertext = ?, key_iv = ?, key_hint = ?, enabled = ?,
+		is_default = ?, updated_at = datetime('now') WHERE id = ?`,
+		in.Name, in.TenancyOCID, in.UserOCID, in.Fingerprint, in.Region, in.CompartmentOCID,
+		in.KeyCiphertext, in.KeyIV, in.KeyHint, boolInt(in.Enabled), boolInt(in.IsDefault), id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func DeleteOCIAccount(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`DELETE FROM oci_accounts WHERE id = ?`, id)
+	return err
+}
+
+func MarkOCIVerified(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`UPDATE oci_accounts SET last_verified_at = datetime('now') WHERE id = ?`, id)
+	return err
+}
+
+// ---------- Machines ----------
+
+func ListMachines(conn *sql.DB, platform string) ([]Machine, error) {
+	query := `SELECT id, aws_account_id, region, instance_id, name, platform, is_wavelength, created_at FROM machines`
+	var args []any
+	if platform != "" {
+		query += ` WHERE platform = ?`
+		args = append(args, platform)
+	}
+	query += ` ORDER BY id`
+	rows, err := conn.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Machine
+	for rows.Next() {
+		var m Machine
+		var accountID sql.NullInt64
+		var wavelength int
+		if err := rows.Scan(&m.ID, &accountID, &m.Region, &m.InstanceID, &m.Name, &m.Platform, &wavelength, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		m.AWSAccountID = nullableInt(accountID)
+		m.IsWavelength = wavelength != 0
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func GetMachine(conn *sql.DB, id int64) (*Machine, error) {
+	row := conn.QueryRow(`SELECT id, aws_account_id, region, instance_id, name, platform, is_wavelength, created_at
+		FROM machines WHERE id = ?`, id)
+	var m Machine
+	var accountID sql.NullInt64
+	var wavelength int
+	err := row.Scan(&m.ID, &accountID, &m.Region, &m.InstanceID, &m.Name, &m.Platform, &wavelength, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.AWSAccountID = nullableInt(accountID)
+	m.IsWavelength = wavelength != 0
+	return &m, nil
+}
+
+func CreateMachine(conn *sql.DB, m Machine) (int64, error) {
+	result, err := conn.Exec(`INSERT INTO machines (aws_account_id, region, instance_id, name, is_wavelength, platform)
+		VALUES (?, ?, ?, ?, ?, ?)`, nullableIntValue(m.AWSAccountID), m.Region, m.InstanceID, m.Name, boolInt(m.IsWavelength), m.Platform)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return 0, ErrDuplicate
+		}
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+func DeleteMachine(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`DELETE FROM machines WHERE id = ?`, id)
+	return err
+}
+
+// ErrDuplicate 表示唯一鍵衝突。
+var ErrDuplicate = errors.New("duplicate")
+
+// ---------- Operation log ----------
+
+func InsertOperationLog(conn *sql.DB, entry OperationLog) error {
+	_, err := conn.Exec(`INSERT INTO operation_log
+		(action, region, instance_id, status, detail, aws_account_id, oci_account_id, display_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.Action, entry.Region, entry.InstanceID, entry.Status, entry.Detail,
+		nullableIntValue(entry.AWSAccountID), nullableIntValue(entry.OCIAccountID), entry.DisplayName)
+	return err
+}
+
+type LogFilter struct {
+	AccountID string
+	Action    string
+	Status    string
+	Limit     int
+}
+
+func ListOperationLogs(conn *sql.DB, filter LogFilter) ([]OperationLog, error) {
+	query := `SELECT id, created_at, action, region, instance_id, status, detail,
+		aws_account_id, oci_account_id, display_name FROM operation_log WHERE 1 = 1`
+	var args []any
+	if filter.AccountID != "" {
+		query += ` AND (aws_account_id = ? OR oci_account_id = ?)`
+		args = append(args, filter.AccountID, filter.AccountID)
+	}
+	if filter.Action != "" {
+		query += ` AND action = ?`
+		args = append(args, filter.Action)
+	}
+	if filter.Status != "" {
+		query += ` AND status = ?`
+		args = append(args, filter.Status)
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := conn.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OperationLog
+	for rows.Next() {
+		var e OperationLog
+		var awsID, ociID sql.NullInt64
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.Action, &e.Region, &e.InstanceID, &e.Status, &e.Detail, &awsID, &ociID, &e.DisplayName); err != nil {
+			return nil, err
+		}
+		e.AWSAccountID = nullableInt(awsID)
+		e.OCIAccountID = nullableInt(ociID)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---------- Region caches ----------
+
+func ReplaceAccountRegions(conn *sql.DB, accountID int64, platform string, regions []string) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM account_regions WHERE aws_account_id = ? AND platform = ?`, accountID, platform); err != nil {
+		return err
+	}
+	for _, region := range regions {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO account_regions (aws_account_id, platform, region) VALUES (?, ?, ?)`,
+			accountID, platform, region); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func ListAccountRegions(conn *sql.DB, accountID int64, platform string) ([]string, error) {
+	rows, err := conn.Query(`SELECT region FROM account_regions WHERE aws_account_id = ? AND platform = ? ORDER BY region`,
+		accountID, platform)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var region string
+		if err := rows.Scan(&region); err != nil {
+			return nil, err
+		}
+		out = append(out, region)
+	}
+	return out, rows.Err()
+}
+
+func ReplaceOCIRegions(conn *sql.DB, accountID int64, regions []Region) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM oci_account_regions WHERE oci_account_id = ?`, accountID); err != nil {
+		return err
+	}
+	for _, region := range regions {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO oci_account_regions
+			(oci_account_id, region, region_key, is_home_region, status) VALUES (?, ?, ?, ?, ?)`,
+			accountID, region.Region, region.RegionKey, boolInt(region.IsHome), region.Status); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func ListOCIRegions(conn *sql.DB, accountID int64) ([]Region, error) {
+	rows, err := conn.Query(`SELECT region, region_key, is_home_region, status, refreshed_at
+		FROM oci_account_regions WHERE oci_account_id = ? ORDER BY region`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Region
+	for rows.Next() {
+		var r Region
+		var home int
+		if err := rows.Scan(&r.Region, &r.RegionKey, &home, &r.Status, &r.Refreshed); err != nil {
+			return nil, err
+		}
+		r.IsHome = home != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ---------- OCI instance cache ----------
+
+func ListOCICache(conn *sql.DB, accountID int64, region string) ([]OCIInstance, string, error) {
+	query := `SELECT instance_id, region, display_name, lifecycle_state, shape, availability_domain,
+		time_created, public_ip, ipv6_address, cached_at FROM oci_instance_cache WHERE oci_account_id = ?`
+	args := []any{accountID}
+	if region != "" {
+		query += ` AND region = ?`
+		args = append(args, region)
+	}
+	query += ` ORDER BY region, display_name, instance_id`
+	rows, err := conn.Query(query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []OCIInstance
+	cachedAt := ""
+	for rows.Next() {
+		var item OCIInstance
+		item.AccountID = accountID
+		if err := rows.Scan(&item.ID, &item.Region, &item.DisplayName, &item.LifecycleState, &item.Shape,
+			&item.AvailabilityDomain, &item.TimeCreated, &item.PublicIP, &item.IPv6Address, &item.CachedAt); err != nil {
+			return nil, "", err
+		}
+		if cachedAt == "" {
+			cachedAt = item.CachedAt
+		}
+		out = append(out, item)
+	}
+	return out, cachedAt, rows.Err()
+}
+
+// FindOCIInstance 以 instance OCID 反查快取（多區域操作時決定 region）。
+func FindOCIInstance(conn *sql.DB, instanceID string) (*OCIInstance, error) {
+	row := conn.QueryRow(`SELECT oci_account_id, region, instance_id, display_name, lifecycle_state, shape,
+		availability_domain, time_created, public_ip, ipv6_address, cached_at
+		FROM oci_instance_cache WHERE instance_id = ? LIMIT 1`, instanceID)
+	var item OCIInstance
+	err := row.Scan(&item.AccountID, &item.Region, &item.ID, &item.DisplayName, &item.LifecycleState, &item.Shape,
+		&item.AvailabilityDomain, &item.TimeCreated, &item.PublicIP, &item.IPv6Address, &item.CachedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func ReplaceOCICache(conn *sql.DB, accountID int64, region string, instances []OCIInstance) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM oci_instance_cache WHERE oci_account_id = ? AND region = ?`, accountID, region); err != nil {
+		return err
+	}
+	for _, item := range instances {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO oci_instance_cache
+			(oci_account_id, region, instance_id, display_name, lifecycle_state, shape, availability_domain,
+			 time_created, public_ip, ipv6_address, cached_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			accountID, region, item.ID, item.DisplayName, item.LifecycleState, item.Shape, item.AvailabilityDomain,
+			item.TimeCreated, item.PublicIP, item.IPv6Address, nowText()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ---------- helpers ----------
+
+func nullableInt(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	value := v.Int64
+	return &value
+}
+
+func nullableIntValue(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func nowText() string {
+	return time.Now().UTC().Format("2006-01-02 15:04:05")
+}

@@ -1,0 +1,290 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gakiyukr/cloud-console/internal/auth"
+	"github.com/gakiyukr/cloud-console/internal/config"
+	"github.com/gakiyukr/cloud-console/internal/db"
+	"github.com/gakiyukr/cloud-console/internal/providers/aws"
+	"github.com/gakiyukr/cloud-console/internal/providers/oci"
+	"github.com/gakiyukr/cloud-console/internal/store"
+)
+
+type fakeAWS struct {
+	actions []string
+}
+
+func (f *fakeAWS) DescribeEC2(ctx context.Context, region string, ids []string) (map[string]aws.EC2Instance, error) {
+	out := map[string]aws.EC2Instance{}
+	for _, id := range ids {
+		out[id] = aws.EC2Instance{ID: id, State: "running", PublicIP: "203.0.113.10", Region: region}
+	}
+	return out, nil
+}
+func (f *fakeAWS) EC2Action(ctx context.Context, region, id, action string) error {
+	f.actions = append(f.actions, "ec2:"+action)
+	return nil
+}
+func (f *fakeAWS) ListLightsail(ctx context.Context, region string) ([]aws.LightsailInstance, error) {
+	return nil, nil
+}
+func (f *fakeAWS) LightsailAction(ctx context.Context, region, name, action string) error {
+	f.actions = append(f.actions, "lightsail:"+action)
+	return nil
+}
+func (f *fakeAWS) ListEC2Regions(ctx context.Context) ([]string, error) {
+	return []string{"us-east-1", "eu-west-1"}, nil
+}
+func (f *fakeAWS) ListLightsailRegions(ctx context.Context) ([]string, error) {
+	return []string{"us-east-1"}, nil
+}
+
+type fakeOCI struct {
+	actions []string
+}
+
+func (f *fakeOCI) ListRegions(ctx context.Context) ([]oci.Region, error) {
+	return []oci.Region{{Name: "eu-frankfurt-1", Key: "FRA", Status: "READY", IsHome: true}}, nil
+}
+func (f *fakeOCI) ListInstances(ctx context.Context, region, compartment string) ([]oci.Instance, error) {
+	return []oci.Instance{{
+		ID: "ocid1.instance.oc1..test", DisplayName: "oci-vm", LifecycleState: "RUNNING",
+		Shape: "VM.Standard.A1.Flex", AvailabilityDomain: "AD-1", Region: region,
+	}}, nil
+}
+func (f *fakeOCI) GetInstance(ctx context.Context, region, id string) (*oci.Instance, error) {
+	return &oci.Instance{ID: id, DisplayName: "oci-vm", LifecycleState: "RUNNING", Region: region}, nil
+}
+func (f *fakeOCI) Action(ctx context.Context, region, id, action string) error {
+	f.actions = append(f.actions, "oci:"+action)
+	return nil
+}
+func (f *fakeOCI) Terminate(ctx context.Context, region, id string) error {
+	f.actions = append(f.actions, "oci:terminate")
+	return nil
+}
+
+type client struct {
+	t      *testing.T
+	base   string
+	server *httptest.Server
+	cookie string
+	csrf   string
+}
+
+func (c *client) do(method, path string, body any, withAuth bool) *http.Response {
+	c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, c.base+path, reader)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Origin", c.base)
+	if withAuth {
+		req.Header.Set("Cookie", c.cookie)
+		if method != http.MethodGet {
+			req.Header.Set("X-CSRF-Token", c.csrf)
+		}
+	}
+	resp, err := c.server.Client().Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return resp
+}
+
+func readBody(t *testing.T, resp *http.Response) map[string]any {
+	t.Helper()
+	defer resp.Body.Close()
+	var out map[string]any
+	raw, _ := io.ReadAll(resp.Body)
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func TestServerFlow(t *testing.T) {
+	conn, err := db.Open(filepath.Join(t.TempDir(), "http.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	key := bytes.Repeat([]byte{9}, 32)
+	now := time.Unix(1_700_000_000, 0)
+	awsFake := &fakeAWS{}
+	ociFake := &fakeOCI{}
+	handler := New(Deps{
+		DB:     conn,
+		Config: config.Config{Addr: ":0", DBPath: "unused", BaseURL: "http://example.com", CookieSecure: false},
+		Key:    key,
+		Now:    func() time.Time { return now },
+		AWSFactory: func(ctx context.Context, account store.AWSAccount) (AWSClient, error) {
+			return awsFake, nil
+		},
+		OCIFactory: func(account store.OCIAccount) (OCIClient, error) {
+			return ociFake, nil
+		},
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	c := &client{t: t, base: server.URL, server: server}
+
+	if resp := c.do("GET", "/healthz", nil, false); resp.StatusCode != 200 {
+		t.Fatalf("healthz: %d", resp.StatusCode)
+	}
+	resp := c.do("GET", "/api/session", nil, false)
+	body := readBody(t, resp)
+	if body["authenticated"] != false {
+		t.Fatalf("未登入 session 回應不符: %v", body)
+	}
+	if resp := c.do("GET", "/api/accounts", nil, false); resp.StatusCode != 401 {
+		t.Fatalf("未登入應 401，got %d", resp.StatusCode)
+	}
+
+	token, _, err := auth.CreateEmergencyToken(conn, 10*time.Minute, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = c.do("POST", "/api/auth/emergency", map[string]string{"token": token}, false)
+	if resp.StatusCode != 200 {
+		t.Fatalf("emergency 登入失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == auth.SessionCookie {
+			c.cookie = cookie.Name + "=" + cookie.Value
+		}
+		if cookie.Name == auth.CSRFCookie {
+			c.csrf = cookie.Value
+			c.cookie += "; " + cookie.Name + "=" + cookie.Value
+		}
+	}
+	if c.cookie == "" || c.csrf == "" {
+		t.Fatal("登入後未取得 cookie")
+	}
+
+	resp = c.do("GET", "/api/accounts", nil, true)
+	body = readBody(t, resp)
+	if resp.StatusCode != 200 || body["accounts"] == nil {
+		t.Fatalf("accounts 清單失敗: %d %v", resp.StatusCode, body)
+	}
+
+	resp = c.do("POST", "/api/accounts", map[string]any{
+		"name": "aws-main", "accessKeyId": "AKIATEST1234", "secretAccessKey": "secret",
+	}, true)
+	if resp.StatusCode != 201 {
+		t.Fatalf("建立 AWS 帳號失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+
+	resp = c.do("POST", "/api/machines", map[string]any{
+		"awsAccountId": 1, "region": "us-east-1", "instanceId": "i-123", "name": "web",
+	}, true)
+	if resp.StatusCode != 201 {
+		t.Fatalf("建立機器失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+	resp = c.do("GET", "/api/machines?platform=ec2", nil, true)
+	var machines []map[string]any
+	raw, _ := io.ReadAll(resp.Body)
+	_ = json.Unmarshal(raw, &machines)
+	resp.Body.Close()
+	if len(machines) != 1 || machines[0]["state"] != "running" {
+		t.Fatalf("機器清單不符: %s", string(raw))
+	}
+	resp = c.do("POST", "/api/machines/1/action", map[string]string{"action": "start"}, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("機器操作失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+	if len(awsFake.actions) != 1 || awsFake.actions[0] != "ec2:start" {
+		t.Fatalf("未呼叫 EC2 start: %v", awsFake.actions)
+	}
+
+	resp = c.do("POST", "/api/oci-accounts", map[string]any{
+		"name": "oci-main", "tenancyOcid": "ocid1.tenancy.oc1..t", "userOcid": "ocid1.user.oc1..u",
+		"fingerprint": "aa:bb:cc:dd:ee", "region": "eu-frankfurt-1",
+		"privateKeyPem": "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----",
+	}, true)
+	if resp.StatusCode != 201 {
+		t.Fatalf("建立 OCI 帳號失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+	resp = c.do("GET", "/api/instances", nil, true)
+	body = readBody(t, resp)
+	instances, _ := body["instances"].([]any)
+	if resp.StatusCode != 200 || len(instances) != 1 {
+		t.Fatalf("OCI 實例清單不符: %d %v", resp.StatusCode, body)
+	}
+	resp = c.do("POST", "/api/instances/ocid1.instance.oc1..test/action", map[string]any{
+		"action": "start", "accountId": 1, "region": "eu-frankfurt-1",
+	}, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("OCI 電源操作失敗: %d %v", resp.StatusCode, readBody(t, resp))
+	}
+	if len(ociFake.actions) != 1 || ociFake.actions[0] != "oci:start" {
+		t.Fatalf("未呼叫 OCI start: %v", ociFake.actions)
+	}
+
+	resp = c.do("GET", "/api/logs", nil, true)
+	body = readBody(t, resp)
+	logs, _ := body["logs"].([]any)
+	if len(logs) < 2 {
+		t.Fatalf("操作日誌不足: %v", body)
+	}
+
+	resp = c.do("POST", "/api/logout", nil, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("登出失敗: %d", resp.StatusCode)
+	}
+	if resp := c.do("GET", "/api/accounts", nil, true); resp.StatusCode != 401 {
+		t.Fatalf("登出後應 401，got %d", resp.StatusCode)
+	}
+}
+
+func TestProtectedRejectsMissingCSRF(t *testing.T) {
+	conn, err := db.Open(filepath.Join(t.TempDir(), "csrf.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	key := bytes.Repeat([]byte{3}, 32)
+	now := time.Now()
+	handler := New(Deps{
+		DB: conn, Config: config.Config{BaseURL: "http://example.com"}, Key: key, Now: func() time.Time { return now },
+		AWSFactory: func(ctx context.Context, account store.AWSAccount) (AWSClient, error) { return &fakeAWS{}, nil },
+		OCIFactory: func(account store.OCIAccount) (OCIClient, error) { return &fakeOCI{}, nil },
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	token, csrf, err := auth.CreateSession(conn, "emergency", "cli", "owner@example.com", "CLI", "127.0.0.1", time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", server.URL+"/api/accounts", strings.NewReader(`{"name":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", server.URL)
+	req.Header.Set("Cookie", auth.SessionCookie+"="+token+"; "+auth.CSRFCookie+"="+csrf)
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("缺少 CSRF 應 403，got %d", resp.StatusCode)
+	}
+}
+
+var _ = sql.ErrNoRows

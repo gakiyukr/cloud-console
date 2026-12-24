@@ -1,0 +1,238 @@
+// Package httpapi 提供 Cloud Console 的 HTTP API 與 SPA 靜態服務。
+package httpapi
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/gakiyukr/cloud-console/internal/auth"
+	"github.com/gakiyukr/cloud-console/internal/config"
+	"github.com/gakiyukr/cloud-console/internal/providers/aws"
+	"github.com/gakiyukr/cloud-console/internal/providers/oci"
+	"github.com/gakiyukr/cloud-console/internal/store"
+	"github.com/gakiyukr/cloud-console/web"
+)
+
+// AWSClient 是 handler 需要的 AWS 能力；測試可注入 fake。
+type AWSClient interface {
+	DescribeEC2(ctx context.Context, region string, ids []string) (map[string]aws.EC2Instance, error)
+	EC2Action(ctx context.Context, region, id, action string) error
+	ListLightsail(ctx context.Context, region string) ([]aws.LightsailInstance, error)
+	LightsailAction(ctx context.Context, region, name, action string) error
+	ListEC2Regions(ctx context.Context) ([]string, error)
+	ListLightsailRegions(ctx context.Context) ([]string, error)
+}
+
+// OCIClient 是 handler 需要的 OCI 能力。
+type OCIClient interface {
+	ListRegions(ctx context.Context) ([]oci.Region, error)
+	ListInstances(ctx context.Context, region, compartment string) ([]oci.Instance, error)
+	GetInstance(ctx context.Context, region, id string) (*oci.Instance, error)
+	Action(ctx context.Context, region, id, action string) error
+	Terminate(ctx context.Context, region, id string) error
+}
+
+// Deps 是伺服器依賴；測試可替換 factory。
+type Deps struct {
+	DB         *sql.DB
+	Config     config.Config
+	Key        []byte
+	Now        func() time.Time
+	AWSFactory func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
+	OCIFactory func(account store.OCIAccount) (OCIClient, error)
+}
+
+// Server 是 HTTP 處理器。
+type Server struct {
+	deps Deps
+}
+
+type sessionKey struct{}
+
+// New 建立路由與中介層。
+func New(deps Deps) http.Handler {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	s := &Server{deps: deps}
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /api/session", s.handleSession)
+	mux.HandleFunc("GET /api/auth/oidc/start", s.handleOIDCStart)
+	mux.HandleFunc("GET /api/auth/login", s.handleOIDCStart)
+	mux.HandleFunc("GET /api/auth/callback", s.handleOIDCCallback)
+	mux.HandleFunc("POST /api/auth/emergency", s.handleEmergency)
+
+	mux.HandleFunc("POST /api/logout", s.mutation(s.handleLogout))
+	mux.HandleFunc("GET /api/accounts", s.protected(s.handleAccountsList))
+	mux.HandleFunc("POST /api/accounts", s.mutation(s.handleAccountsCreate))
+	mux.HandleFunc("PUT /api/accounts/{id}", s.mutation(s.handleAccountsUpdate))
+	mux.HandleFunc("DELETE /api/accounts/{id}", s.mutation(s.handleAccountsDelete))
+	mux.HandleFunc("POST /api/accounts/{id}/test", s.mutation(s.handleAccountsTest))
+	mux.HandleFunc("GET /api/accounts/{id}/regions", s.protected(s.handleAccountRegions))
+	mux.HandleFunc("GET /api/oci-accounts", s.protected(s.handleOCIAccountsList))
+	mux.HandleFunc("POST /api/oci-accounts", s.mutation(s.handleOCIAccountsCreate))
+	mux.HandleFunc("PUT /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsUpdate))
+	mux.HandleFunc("DELETE /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsDelete))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/test", s.mutation(s.handleOCIAccountsTest))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/regions", s.protected(s.handleOCIRegionsGet))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/regions", s.mutation(s.handleOCIRegionsRefresh))
+	mux.HandleFunc("GET /api/machines", s.protected(s.handleMachinesList))
+	mux.HandleFunc("POST /api/machines", s.mutation(s.handleMachinesCreate))
+	mux.HandleFunc("DELETE /api/machines/{id}", s.mutation(s.handleMachinesDelete))
+	mux.HandleFunc("POST /api/machines/{id}/action", s.mutation(s.handleMachinesAction))
+	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
+	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
+	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))
+	mux.HandleFunc("POST /api/instances/{id}/action", s.mutation(s.handleInstanceAction))
+	mux.HandleFunc("GET /api/logs", s.protected(s.handleLogs))
+
+	mux.HandleFunc("GET /", s.handleSPA)
+	return mux
+}
+
+func (s *Server) now() time.Time { return s.deps.Now() }
+
+func (s *Server) session(r *http.Request) *auth.Session {
+	value := r.Context().Value(sessionKey{})
+	session, _ := value.(*auth.Session)
+	return session
+}
+
+func (s *Server) protected(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		session, err := auth.LookupSession(s.deps.DB, auth.SessionToken(r), s.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "session 查詢失敗")
+			return
+		}
+		if session == nil {
+			writeError(w, http.StatusUnauthorized, "登入已過期，請重新登入")
+			return
+		}
+		if session.AuthMethod != "emergency" && !s.ssoSessionAllowed(session) {
+			writeError(w, http.StatusUnauthorized, "登入已失效，請重新登入")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, session)))
+	}
+}
+
+func (s *Server) mutation(next http.HandlerFunc) http.HandlerFunc {
+	return s.protected(func(w http.ResponseWriter, r *http.Request) {
+		if err := auth.VerifyCSRF(r, s.session(r), true); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (s *Server) ssoSessionAllowed(session *auth.Session) bool {
+	cfg, err := auth.LoadOIDCConfig(s.deps.DB, s.oidcEnv(), s.deps.Key)
+	if err != nil || cfg == nil {
+		return false
+	}
+	if cfg.OwnerEmail != "" && !strings.EqualFold(cfg.OwnerEmail, session.Email) {
+		return false
+	}
+	if cfg.OwnerSub != "" && cfg.OwnerSub != session.Subject {
+		return false
+	}
+	return true
+}
+
+func (s *Server) oidcEnv() auth.OIDCEnv {
+	return auth.OIDCEnv{
+		Issuer:       s.deps.Config.OIDC.Issuer,
+		ClientID:     s.deps.Config.OIDC.ClientID,
+		ClientSecret: s.deps.Config.OIDC.ClientSecret,
+		OwnerEmail:   s.deps.Config.OIDC.OwnerEmail,
+		RedirectURL:  s.deps.Config.OIDC.RedirectURL,
+		Scopes:       s.deps.Config.OIDC.Scopes,
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "cloud-console"})
+}
+
+// handleSPA 服務 Vite 建置產物；未命中回 index.html（history fallback）。
+func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusNotFound, "API 不存在")
+		return
+	}
+	clean := path.Clean(r.URL.Path)
+	if clean == "/" {
+		clean = "/index.html"
+	}
+	data, err := web.Dist.ReadFile("dist" + clean)
+	if err != nil {
+		data, err = web.Dist.ReadFile("dist/index.html")
+		if err != nil {
+			http.Error(w, "面板資源缺失（web/dist 未建置）", http.StatusInternalServerError)
+			return
+		}
+		clean = "/index.html"
+	}
+	contentType := mime.TypeByExtension(path.Ext(clean))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	if clean == "/index.html" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+// ---------- helpers ----------
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]any{"error": message})
+}
+
+func readJSON(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	if err := decoder.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("請求內容不是有效的 JSON")
+	}
+	return nil
+}
+
+func pathID(r *http.Request) (int64, error) {
+	raw := r.PathValue("id")
+	var id int64
+	if _, err := fmt.Sscanf(raw, "%d", &id); err != nil || id <= 0 {
+		return 0, fmt.Errorf("ID 無效")
+	}
+	return id, nil
+}
+
+func logf(format string, args ...any) {
+	log.Printf(format, args...)
+}

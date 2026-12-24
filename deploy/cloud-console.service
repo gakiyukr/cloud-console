@@ -1,0 +1,24 @@
+# Cloud Console（Go）systemd 單元模板
+# 部署到 /etc/systemd/system/cloud-console.service；環境檔 /etc/cloud-console.env。
+
+[Unit]
+Description=Cloud Console (Go)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cloud-console
+EnvironmentFile=/etc/cloud-console.env
+ExecStart=/opt/cloud-console/cloud-console serve
+Restart=always
+RestartSec=5
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/cloud-console
+
+[Install]
+WantedBy=multi-user.target
