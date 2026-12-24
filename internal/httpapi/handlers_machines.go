@@ -31,6 +31,15 @@ func (s *Server) handleMachinesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "讀取機器清單失敗")
 		return
 	}
+	ddnsByMachine := map[int64][]string{}
+	if bindings, bindErr := store.ListDDNSBindings(s.deps.DB, 0); bindErr == nil {
+		for _, binding := range bindings {
+			ddnsByMachine[binding.MachineID] = append(ddnsByMachine[binding.MachineID], binding.FQDN)
+		}
+	}
+	for index := range machines {
+		machines[index].DDNSHostnames = ddnsByMachine[machines[index].ID]
+	}
 	accountNames := map[int64]string{}
 	accounts, _ := store.ListAWSAccounts(s.deps.DB)
 	for _, account := range accounts {

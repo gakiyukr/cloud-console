@@ -46,14 +46,15 @@ type OCIAccount struct {
 }
 
 type Machine struct {
-	ID           int64  `json:"id"`
-	AWSAccountID *int64 `json:"awsAccountId"`
-	Region       string `json:"region"`
-	InstanceID   string `json:"instanceId"`
-	Name         string `json:"name"`
-	Platform     string `json:"platform"`
-	IsWavelength bool   `json:"isWavelength"`
-	CreatedAt    string `json:"createdAt"`
+	ID            int64    `json:"id"`
+	AWSAccountID  *int64   `json:"awsAccountId"`
+	Region        string   `json:"region"`
+	InstanceID    string   `json:"instanceId"`
+	Name          string   `json:"name"`
+	Platform      string   `json:"platform"`
+	IsWavelength  bool     `json:"isWavelength"`
+	DDNSHostnames []string `json:"ddnsHostnames,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
 }
 
 type OperationLog struct {
