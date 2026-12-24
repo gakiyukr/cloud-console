@@ -75,13 +75,18 @@ func (s *Server) syncOCIInstances(ctx context.Context, account *store.OCIAccount
 			regions = []oci.Region{{Name: account.Region, Status: "READY"}}
 		}
 	}
+	compartment := account.CompartmentOCID
+	if compartment == "" {
+		// OCI 的 root compartment OCID 等於 tenancy OCID；舊資料常見空值。
+		compartment = account.TenancyOCID
+	}
 	var out []store.OCIInstance
 	var firstErr error
 	for _, region := range regions {
 		if region.Status != "" && !strings.EqualFold(region.Status, "READY") {
 			continue
 		}
-		instances, err := client.ListInstances(ctx, region.Name, account.CompartmentOCID)
+		instances, err := client.ListInstances(ctx, region.Name, compartment)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("區域 %s 查詢失敗: %w", region.Name, err)

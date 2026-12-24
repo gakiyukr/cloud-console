@@ -86,6 +86,12 @@ scripts/import-d1.sh backup.sql data/cloud-console.db
 
 匯入後必須使用與舊 Worker 相同的 `CREDENTIAL_ENCRYPTION_KEY`，否則既有 AWS/OCI 憑證無法解密。`scripts/import-d1.sh` 只在新 DB 檔不存在時執行，避免覆蓋。
 
+若已用 Worker 的 `/api/export` 下載 JSON，可直接匯入並以目前金鑰重新加密：
+
+```bash
+CREDENTIAL_ENCRYPTION_KEY='<新 key>' DB_PATH=data/cloud-console.db   ./dist/cloud-console admin import-export-json --file cloud-console-export.json
+```
+
 可用下列命令檢查（不會印出任何 secret）：
 
 ```bash

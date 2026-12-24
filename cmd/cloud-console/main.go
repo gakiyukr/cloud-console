@@ -231,6 +231,18 @@ func admin(cfg appconfig.Config, args []string) {
 			log.Fatalf("寫入 SSO 設定失敗: %v", err)
 		}
 		fmt.Println("SSO 設定已寫入 sso_config（owner_sub 保留原值）")
+	case "import-export-json":
+		fs := flag.NewFlagSet("import-export-json", flag.ExitOnError)
+		file := fs.String("file", "", "舊 Worker /api/export 下載的 JSON")
+		_ = fs.Parse(args[1:])
+		if *file == "" {
+			log.Fatalf("--file 為必填")
+		}
+		stats, err := importExportJSON(conn, key, *file)
+		if err != nil {
+			log.Fatalf("匯入失敗: %v", err)
+		}
+		fmt.Printf("已重新加密並更新：AWS %d 筆、OCI %d 筆、OIDC secret %d 筆\n", stats.AWS, stats.OCI, stats.SSO)
 	case "check-credentials":
 		awsAccounts, err := store.ListAWSAccounts(conn)
 		if err != nil {
@@ -291,6 +303,7 @@ serve                       啟動 HTTP 服務（OIDC + 多雲 API + SPA）
 admin emergency-login       產生一次性應急登入連結
 admin emergency-revoke      撤銷所有未使用應急 token 與 session
 admin set-oidc              寫入 OIDC/SSO 設定
+admin import-export-json    匯入 Worker 匯出的 JSON 並以目前金鑰重新加密
 admin check-credentials     檢查既有憑證能否以目前金鑰解密
 admin reset-sub             清除 owner_sub 鎖定
 version                     顯示版本
