@@ -11,7 +11,7 @@
 - **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
 - **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail（非同步任務，避開 Cloudflare 100 秒限制）。
 - **EC2 網路**：VPC 選擇、安全群組建立／刪除、入站／出站規則 CRUD、ENI 安全群組關聯、區域快取。
-- **OCI 進階（M3.4）**：執行個體別名／備註、顯示名稱、Flex 規格；VCN／子網／安全清單列表、安全清單建立／改名／刪除、入站／出站規則 CRUD、子網安全清單關聯、VCN／子網刪除；保留公網 IP 列表／申請／綁定／解綁／釋放、執行個體 VNIC 查詢；VNIC 流量時間序列與當月入站／出站合計（Monitoring `oci_vcn`）；成本分析（Usage API，按服務／區間／SKU 分組）與配額查詢（Limits，含用量與剩餘）；租戶總覽（Tenancy、套餐偵測）、IAM 使用者建立／編輯／刪除／重設控制台密碼／清除 API Key，以及 Identity Domain 密碼過期與通知收件人設定。
+- **OCI 進階（M3.4）**：執行個體別名／備註、顯示名稱、Flex 規格；VCN／子網／安全清單列表、安全清單建立／改名／刪除、入站／出站規則 CRUD、子網安全清單關聯、VCN／子網刪除；保留公網 IP 列表／申請／綁定／解綁／釋放、執行個體 VNIC 查詢、臨時公網 IP 更換（可指定 OCI 官方網段）；VNIC 流量時間序列與當月入站／出站合計（Monitoring `oci_vcn`）；成本分析（Usage API，按服務／區間／SKU 分組）與配額查詢（Limits，含用量與剩餘）；租戶總覽（Tenancy、套餐偵測）、IAM 使用者建立／編輯／刪除／重設控制台密碼／清除 API Key，以及 Identity Domain 密碼過期與通知收件人設定。
 - **日誌**：操作稽核與查詢。
 - **阿里雲守護**：與 console 同進程運行 `RunDaemonContext` 與 Telegram Bot；獨立 `guardhome/` 保存 config.json、state.json、heartbeat.json、cycle.lock、logs 與 backups；網頁提供狀態、實例 CRUD、開關機、排程、暫停、立即檢測、設定與日誌。
 - **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、安全群組、OCI 執行個體、虛擬網路、保留 IP、監控、阿里雲守護、帳號管理、操作日誌、分享連結。

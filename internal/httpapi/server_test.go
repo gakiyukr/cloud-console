@@ -191,6 +191,10 @@ func (f *fakeOCI) ReleaseEphemeralForPrivateIP(ctx context.Context, region, comp
 func (f *fakeOCI) ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error) {
 	return []oci.VNICOption{{VNICID: "ocid1.vnic.oc1..v", DisplayName: "primary", PublicIP: "203.0.113.52", PrivateIPID: "ocid1.privateip.oc1..p"}}, nil
 }
+func (f *fakeOCI) RotateEphemeralPublicIP(ctx context.Context, region, compartment, instanceID string, cidrs []string) (*oci.RotateIPResult, error) {
+	f.actions = append(f.actions, "oci:rotate-ip")
+	return &oci.RotateIPResult{PreviousIP: "203.0.113.52", NewIP: "203.0.113.53", Deleted: true, Attempts: 1}, nil
+}
 func (f *fakeOCI) GetTrafficData(ctx context.Context, region, compartment, vnicID string, start, end time.Time, interval string) (*oci.TrafficSeries, error) {
 	return &oci.TrafficSeries{Time: []string{"2026-12-24T00:00:00Z"}, Inbound: []float64{1024}, Outbound: []float64{2048}}, nil
 }

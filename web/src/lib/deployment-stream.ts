@@ -40,6 +40,10 @@ export async function readDeploymentStream(
     const payload = await response.json().catch(() => ({})) as { error?: string };
     throw new Error(payload.error || `請求失敗（HTTP ${response.status}）`);
   }
+  // 尚未實作 SSE 的操作直接回 JSON；統一在此轉成一般結果。
+  if ((response.headers.get("content-type") || "").includes("application/json")) {
+    return await response.json() as Record<string, unknown>;
+  }
   const reader = response.body?.getReader();
   if (!reader) {
     throw new Error("部署事件串流不可用");

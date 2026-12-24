@@ -73,6 +73,7 @@ type OCIClient interface {
 	DeleteReservedPublicIP(ctx context.Context, region, id string) error
 	ReleaseEphemeralForPrivateIP(ctx context.Context, region, compartment, privateIPID, keepID string) error
 	ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error)
+	RotateEphemeralPublicIP(ctx context.Context, region, compartment, instanceID string, cidrs []string) (*oci.RotateIPResult, error)
 	GetTrafficData(ctx context.Context, region, compartment, vnicID string, start, end time.Time, interval string) (*oci.TrafficSeries, error)
 	GetMonthlyTraffic(ctx context.Context, region, compartment, vnicID string, year, month int) (float64, float64, error)
 	GetCostAnalysis(ctx context.Context, region, startDate, endDate, granularity, queryType, reportType string) (*oci.CostAnalysis, error)
@@ -190,7 +191,9 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/oci-accounts/{id}/iam/settings/notification-recipients", s.mutation(s.handleOCINotificationRecipientsSet))
 	mux.HandleFunc("POST /api/oci-accounts/{id}/plan-type", s.mutation(s.handleOCIPlanType))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
+	mux.HandleFunc("GET /api/instances/oci-cidrs", s.protected(s.handleOCICIDRs))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
+	mux.HandleFunc("POST /api/instances/{id}/reboot-ip", s.mutation(s.handleInstanceRebootIP))
 	mux.HandleFunc("GET /api/instances/{id}/alias", s.protected(s.handleInstanceAliasGet))
 	mux.HandleFunc("PUT /api/instances/{id}/alias", s.mutation(s.handleInstanceAliasPut))
 	mux.HandleFunc("PATCH /api/instances/{id}/name", s.mutation(s.handleInstanceNameUpdate))
