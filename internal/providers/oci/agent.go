@@ -28,7 +28,7 @@ func (p *Provider) OpenInstanceSecurityList(ctx context.Context, region, compart
 	if vnic.SubnetID == "" {
 		return nil, nil, fmt.Errorf("VNIC 缺少 subnet 資訊，無法設定防火牆")
 	}
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,7 +58,7 @@ func (p *Provider) SetRootPassword(ctx context.Context, region, compartment, ins
 }
 
 func (p *Provider) runAgentCommand(ctx context.Context, region, compartment, instanceID, script, displayName string, timeoutSeconds int) (*AgentCommandResult, error) {
-	client, err := computeinstanceagent.NewComputeInstanceAgentClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.agentClient(region)
 	if err != nil {
 		return nil, err
 	}

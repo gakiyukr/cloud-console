@@ -4,6 +4,7 @@ package oci
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 
 	"github.com/oracle/oci-go-sdk/v65/common"
@@ -18,6 +19,7 @@ type Credentials struct {
 	Fingerprint   string
 	Region        string
 	PrivateKeyPEM string
+	ProxyURL      string
 }
 
 // Region 是訂閱區域。
@@ -43,7 +45,8 @@ type Instance struct {
 
 // Provider 以固定憑證建立各區域的客戶端。
 type Provider struct {
-	creds Credentials
+	creds      Credentials
+	httpClient *http.Client
 }
 
 // New 建立 Provider。
@@ -51,7 +54,11 @@ func New(creds Credentials) (*Provider, error) {
 	if creds.TenancyOCID == "" || creds.UserOCID == "" || creds.Fingerprint == "" || creds.PrivateKeyPEM == "" {
 		return nil, fmt.Errorf("OCI 憑證不完整")
 	}
-	return &Provider{creds: creds}, nil
+	client, err := newProxyHTTPClient(creds.ProxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("代理 URL 無效: %w", err)
+	}
+	return &Provider{creds: creds, httpClient: client}, nil
 }
 
 func (p *Provider) configProvider(region string) common.ConfigurationProvider {
@@ -65,7 +72,7 @@ func (p *Provider) configProvider(region string) common.ConfigurationProvider {
 
 // ListRegions 取得 tenancy 已訂閱區域（以 home region 呼叫）。
 func (p *Provider) ListRegions(ctx context.Context) ([]Region, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(p.creds.Region))
+	client, err := p.identityClient(p.creds.Region)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +100,7 @@ func (p *Provider) ListRegions(ctx context.Context) ([]Region, error) {
 
 // ListInstances 列出指定區域／compartment 的實例。
 func (p *Provider) ListInstances(ctx context.Context, region, compartment string) ([]Instance, error) {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +132,7 @@ func (p *Provider) ListInstances(ctx context.Context, region, compartment string
 
 // GetInstance 取得單台實例。
 func (p *Provider) GetInstance(ctx context.Context, region, id string) (*Instance, error) {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +153,7 @@ func (p *Provider) GetInstance(ctx context.Context, region, id string) (*Instanc
 
 // Action 執行 start/stop/force-stop/reboot/force-reboot。
 func (p *Provider) Action(ctx context.Context, region, id, action string) error {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return err
 	}
@@ -174,7 +181,7 @@ func (p *Provider) Action(ctx context.Context, region, id, action string) error 
 
 // Terminate 終止（刪除）實例。
 func (p *Provider) Terminate(ctx context.Context, region, id string) error {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return err
 	}
@@ -198,7 +205,7 @@ func strValue(value *string) string {
 
 // UpdateInstanceName 修改 OCI 顯示名稱。
 func (p *Provider) UpdateInstanceName(ctx context.Context, region, id, name string) error {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return err
 	}
@@ -213,7 +220,7 @@ func (p *Provider) UpdateInstanceName(ctx context.Context, region, id, name stri
 
 // UpdateInstanceShape 調整 Flex shape 的 OCPU／記憶體；未提供的欄位保持 nil。
 func (p *Provider) UpdateInstanceShape(ctx context.Context, region, id string, ocpus, memoryInGBs *float32) error {
-	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.computeClient(region)
 	if err != nil {
 		return err
 	}

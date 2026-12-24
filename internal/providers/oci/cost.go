@@ -67,7 +67,7 @@ func (p *Provider) GetCostAnalysis(ctx context.Context, region, startDate, endDa
 	if strings.EqualFold(queryType, "USAGE") {
 		query = usageapi.RequestSummarizedUsagesDetailsQueryTypeUsage
 	}
-	client, err := usageapi.NewUsageapiClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.usageClient(region)
 	if err != nil {
 		return nil, err
 	}

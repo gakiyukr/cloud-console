@@ -32,7 +32,7 @@ type VNICOption struct {
 }
 
 func (p *Provider) ListReservedPublicIPs(ctx context.Context, region, compartment string) ([]ReservedIP, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (p *Provider) ListReservedPublicIPs(ctx context.Context, region, compartmen
 }
 
 func (p *Provider) CreateReservedPublicIP(ctx context.Context, region, compartment, displayName, privateIPID string) (*ReservedIP, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (p *Provider) CreateReservedPublicIP(ctx context.Context, region, compartme
 }
 
 func (p *Provider) UpdateReservedPublicIP(ctx context.Context, region, id, privateIPID, displayName string) (*ReservedIP, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (p *Provider) UpdateReservedPublicIP(ctx context.Context, region, id, priva
 }
 
 func (p *Provider) DeleteReservedPublicIP(ctx context.Context, region, id string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (p *Provider) ReleaseEphemeralForPrivateIP(ctx context.Context, region, com
 	if privateIPID == "" {
 		return nil
 	}
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -146,11 +146,11 @@ func (p *Provider) ReleaseEphemeralForPrivateIP(ctx context.Context, region, com
 }
 
 func (p *Provider) ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]VNICOption, error) {
-	compute, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	compute, err := p.computeClient(region)
 	if err != nil {
 		return nil, err
 	}
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}

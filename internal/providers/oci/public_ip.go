@@ -35,7 +35,7 @@ func (p *Provider) RotateEphemeralPublicIP(ctx context.Context, region, compartm
 	if privateIPID == "" {
 		return nil, fmt.Errorf("找不到主要 private IP（VNIC 尚未就緒）")
 	}
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}

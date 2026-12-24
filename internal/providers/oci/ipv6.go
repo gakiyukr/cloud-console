@@ -31,7 +31,7 @@ type IPv6DisableResult struct {
 
 // EnableInstanceIPv6 冪等開通：VCN /56 → 子網 /64 → IGW ::/0 路由 → 安全清單 → VNIC 指派。
 func (p *Provider) EnableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*IPv6EnableResult, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (p *Provider) EnableInstanceIPv6(ctx context.Context, region, compartment, 
 
 // RotateInstanceIPv6 刪除既有 IPv6 後重新指派；尚無 IPv6 時自動走完整開通。
 func (p *Provider) RotateInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*IPv6RotateResult, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (p *Provider) RotateInstanceIPv6(ctx context.Context, region, compartment, 
 
 // DisableInstanceIPv6 刪除 VNIC 上的全部 IPv6 位址（不動公網 IPv4 與 VCN／子網 CIDR）。
 func (p *Provider) DisableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*IPv6DisableResult, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (p *Provider) pollVCNIPv6(ctx context.Context, client core.VirtualNetworkCl
 
 // openSecurityList 將安全清單補齊 IPv4／IPv6 全開規則，回傳新增規則描述與警告。
 func (p *Provider) openSecurityList(ctx context.Context, region, listID string) ([]string, []string, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, nil, err
 	}

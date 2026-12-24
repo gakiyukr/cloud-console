@@ -171,9 +171,14 @@ func serve(cfg appconfig.Config) {
 			if err := json.Unmarshal(plain, &creds); err != nil {
 				return nil, err
 			}
+			proxyURL, err := proxyURLFor(account.ProxyID)
+			if err != nil {
+				return nil, err
+			}
 			return oci.New(oci.Credentials{
 				TenancyOCID: account.TenancyOCID, UserOCID: account.UserOCID,
-				Fingerprint: account.Fingerprint, Region: account.Region, PrivateKeyPEM: creds.PrivateKeyPEM,
+				Fingerprint: account.Fingerprint, Region: account.Region,
+				PrivateKeyPEM: creds.PrivateKeyPEM, ProxyURL: proxyURL,
 			})
 		},
 	})

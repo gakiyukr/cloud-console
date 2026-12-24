@@ -25,7 +25,7 @@ func (p *Provider) GetTrafficData(ctx context.Context, region, compartment, vnic
 	if !end.After(start) {
 		return nil, fmt.Errorf("結束時間必須晚於開始時間")
 	}
-	client, err := monitoring.NewMonitoringClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.monitoringClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (p *Provider) GetMonthlyTraffic(ctx context.Context, region, compartment, v
 	}
 	start := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
-	client, err := monitoring.NewMonitoringClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.monitoringClient(region)
 	if err != nil {
 		return 0, 0, err
 	}

@@ -45,7 +45,7 @@ type IAMSettings struct {
 }
 
 func (p *Provider) GetTenancy(ctx context.Context, region string) (*Tenancy, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (p *Provider) GetTenancy(ctx context.Context, region string) (*Tenancy, err
 }
 
 func (p *Provider) ListIAMUsers(ctx context.Context, region string) ([]IAMUser, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (p *Provider) ListIAMUsers(ctx context.Context, region string) ([]IAMUser, 
 
 // CreateIAMUser 建立使用者；admin 為 true 時嘗試加入 Administrators 群組，失敗不影響建立。
 func (p *Provider) CreateIAMUser(ctx context.Context, region, name, email, description string, admin bool) (*IAMUser, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func (p *Provider) UpdateIAMUser(ctx context.Context, region, userID string, ema
 	if email == nil && description == nil {
 		return fmt.Errorf("沒有要更新的欄位")
 	}
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (p *Provider) UpdateIAMUser(ctx context.Context, region, userID string, ema
 }
 
 func (p *Provider) DeleteIAMUser(ctx context.Context, region, userID string) error {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func (p *Provider) DeleteIAMUser(ctx context.Context, region, userID string) err
 }
 
 func (p *Provider) ResetIAMUserPassword(ctx context.Context, region, userID string) (string, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return "", err
 	}
@@ -202,7 +202,7 @@ func (p *Provider) ResetIAMUserPassword(ctx context.Context, region, userID stri
 }
 
 func (p *Provider) ClearIAMUserAPIKeys(ctx context.Context, region, userID string) (int, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return 0, err
 	}
@@ -231,7 +231,7 @@ func (p *Provider) ClearIAMUserAPIKeys(ctx context.Context, region, userID strin
 
 // GetPlanType 以 home region 查詢 OSP Gateway 訂閱；無權限時回錯誤由 handler 轉 409。
 func (p *Provider) GetPlanType(ctx context.Context, region string) (*PlanType, error) {
-	identityClient, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	identityClient, err := p.identityClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (p *Provider) GetPlanType(ctx context.Context, region string) (*PlanType, e
 	if home == "" {
 		return nil, fmt.Errorf("找不到 home region")
 	}
-	client, err := ospgateway.NewSubscriptionServiceClientWithConfigurationProvider(p.configProvider(home))
+	client, err := p.ospClient(home)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +370,7 @@ func (p *Provider) identityDomainsClient(ctx context.Context, region string) (id
 		parsed.Host = parsed.Hostname()
 		domainURL = strings.TrimRight(parsed.String(), "/")
 	}
-	client, err := identitydomains.NewIdentityDomainsClientWithConfigurationProvider(p.configProvider(region), domainURL)
+	client, err := p.identityDomainsSDKClient(region, domainURL)
 	if err != nil {
 		return identitydomains.IdentityDomainsClient{}, "", err
 	}
@@ -395,7 +395,7 @@ func (p *Provider) listNotificationSettings(ctx context.Context, client identity
 }
 
 func (p *Provider) defaultDomainURL(ctx context.Context, region string) (string, error) {
-	client, err := identity.NewIdentityClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.identityClient(region)
 	if err != nil {
 		return "", err
 	}

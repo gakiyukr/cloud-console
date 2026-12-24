@@ -30,7 +30,7 @@ type LimitsReport struct {
 // QueryLimits 彙整 Limits 的定義、上限與使用量；未指定 service 時掃描 compute 與前幾個服務。
 // 各服務無權限屬常態，逐服務記 warnings 而不中斷。
 func (p *Provider) QueryLimits(ctx context.Context, region, compartment, service string) (*LimitsReport, error) {
-	client, err := limits.NewLimitsClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.limitsClient(region)
 	if err != nil {
 		return nil, err
 	}

@@ -74,7 +74,7 @@ type NetworkRuleInput struct {
 }
 
 func (p *Provider) ListVCNs(ctx context.Context, region, compartment string) ([]NetworkVCN, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (p *Provider) ListVCNs(ctx context.Context, region, compartment string) ([]
 }
 
 func (p *Provider) ListSubnets(ctx context.Context, region, compartment, vcnID string) ([]NetworkSubnet, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (p *Provider) ListSubnets(ctx context.Context, region, compartment, vcnID s
 }
 
 func (p *Provider) ListSecurityLists(ctx context.Context, region, compartment, vcnID string) ([]NetworkSecurityList, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (p *Provider) ListSecurityLists(ctx context.Context, region, compartment, v
 }
 
 func (p *Provider) CreateSecurityList(ctx context.Context, region, compartment, vcnID, name string) (NetworkSecurityList, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return NetworkSecurityList{}, err
 	}
@@ -188,7 +188,7 @@ func (p *Provider) CreateSecurityList(ctx context.Context, region, compartment, 
 }
 
 func (p *Provider) RenameSecurityList(ctx context.Context, region, listID, name string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func (p *Provider) RenameSecurityList(ctx context.Context, region, listID, name 
 }
 
 func (p *Provider) DeleteSecurityList(ctx context.Context, region, listID string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func (p *Provider) DeleteSecurityList(ctx context.Context, region, listID string
 }
 
 func (p *Provider) DeleteVCN(ctx context.Context, region, vcnID string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (p *Provider) DeleteVCN(ctx context.Context, region, vcnID string) error {
 }
 
 func (p *Provider) DeleteSubnet(ctx context.Context, region, subnetID string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func (p *Provider) DeleteSubnet(ctx context.Context, region, subnetID string) er
 }
 
 func (p *Provider) UpdateSubnetSecurityLists(ctx context.Context, region, subnetID string, listIDs []string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func (p *Provider) UpdateSubnetSecurityLists(ctx context.Context, region, subnet
 }
 
 func (p *Provider) AddNetworkRule(ctx context.Context, region, listID string, input NetworkRuleInput) (bool, error) {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +291,7 @@ func (p *Provider) AddNetworkRule(ctx context.Context, region, listID string, in
 }
 
 func (p *Provider) EditNetworkRule(ctx context.Context, region, listID, direction, ruleKey string, input NetworkRuleInput) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
@@ -340,7 +340,7 @@ func (p *Provider) EditNetworkRule(ctx context.Context, region, listID, directio
 }
 
 func (p *Provider) RemoveNetworkRule(ctx context.Context, region, listID, direction, ruleKey string) error {
-	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
+	client, err := p.vcnClient(region)
 	if err != nil {
 		return err
 	}
