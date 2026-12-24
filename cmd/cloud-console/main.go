@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -108,6 +109,29 @@ func serve(cfg appconfig.Config) {
 		log.Printf("阿里雲守護已啟動（guard home: %s）", guardHome)
 	}
 
+	proxyURLFor := func(proxyID *int64) (string, error) {
+		if proxyID == nil || *proxyID <= 0 {
+			return "", nil
+		}
+		proxy, err := store.GetProxy(conn, *proxyID)
+		if err != nil || proxy == nil {
+			return "", err
+		}
+		password := ""
+		if proxy.PasswordCiphertext != "" && proxy.PasswordIV != "" {
+			plain, err := appcrypto.Decrypt(key, proxy.PasswordCiphertext, proxy.PasswordIV, appcrypto.ProxyPasswordAAD)
+			if err != nil {
+				return "", err
+			}
+			password = string(plain)
+		}
+		target := &url.URL{Scheme: proxy.Protocol, Host: fmt.Sprintf("%s:%d", proxy.Host, proxy.Port)}
+		if proxy.Username != "" {
+			target.User = url.UserPassword(proxy.Username, password)
+		}
+		return target.String(), nil
+	}
+
 	handler := httpapi.New(httpapi.Deps{
 		DB:         conn,
 		Config:     cfg,
@@ -127,8 +151,13 @@ func serve(cfg appconfig.Config) {
 			if err := json.Unmarshal(plain, &creds); err != nil {
 				return nil, err
 			}
+			proxyURL, err := proxyURLFor(account.ProxyID)
+			if err != nil {
+				return nil, err
+			}
 			return aws.New(ctx, aws.Credentials{
-				AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, SessionToken: creds.SessionToken,
+				AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
+				SessionToken: creds.SessionToken, ProxyURL: proxyURL,
 			})
 		},
 		OCIFactory: func(account store.OCIAccount) (httpapi.OCIClient, error) {

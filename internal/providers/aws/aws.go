@@ -30,6 +30,7 @@ type Credentials struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	SessionToken    string
+	ProxyURL        string
 }
 
 // EC2Instance 是清單頁需要的 EC2 欄位。
@@ -65,11 +66,21 @@ func New(ctx context.Context, creds Credentials) (*Provider, error) {
 	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
 		return nil, fmt.Errorf("AWS 憑證不完整")
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx,
+	options := []func(*awsconfig.LoadOptions) error{
 		awsconfig.WithRegion("us-east-1"),
 		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
 			creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken)),
-	)
+	}
+	if creds.ProxyURL != "" {
+		proxyURL, err := url.Parse(creds.ProxyURL)
+		if err != nil {
+			return nil, fmt.Errorf("代理 URL 無效: %w", err)
+		}
+		options = append(options, awsconfig.WithHTTPClient(&http.Client{
+			Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+		}))
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
 		return nil, err
 	}
