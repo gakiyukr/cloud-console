@@ -11,9 +11,28 @@ type Instance = { id: string; displayName: string; region?: string }
 type Vnic = { vnicId: string; displayName: string; publicIp: string; privateIpId: string | null }
 type Series = { time: string[]; inbound: number[]; outbound: number[] }
 type Summary = { inbound: number; outbound: number; vnicCount?: number }
+type CostItem = {
+  service: string; description: string; skuName: string; compartmentName: string
+  region: string; date: string; cost: number; quantity: number; currency: string; unit: string
+}
+type CostResult = { items: CostItem[]; totalCost: number; currency: string; total: number }
+type LimitRow = {
+  serviceName: string; name: string; description: string; scopeType: string
+  availabilityDomain: string; value: number; used: number | null; available: number | null
+}
+type LimitsResult = { rows: LimitRow[]; services: string[]; warnings: string[] }
 
 function toGB(bytes: number) {
   return `${(bytes / (1 << 30)).toFixed(2)} GB`
+}
+
+function money(value: number, currency: string) {
+  return `${(Number.isFinite(value) ? value : 0).toFixed(2)} ${currency || 'USD'}`
+}
+
+function dateInput(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 function localInput(date: Date) {
@@ -46,6 +65,19 @@ export default function ObservabilityPage() {
   const [series, setSeries] = useState<Series | null>(null)
   const [summary, setSummary] = useState<Summary | null>(null)
   const [loading, setLoading] = useState(false)
+  const [costStart, setCostStart] = useState(() => {
+    const today = new Date()
+    return dateInput(new Date(today.getFullYear(), today.getMonth(), 1))
+  })
+  const [costEnd, setCostEnd] = useState(() => dateInput(new Date()))
+  const [costGranularity, setCostGranularity] = useState('DAILY')
+  const [costReportType, setCostReportType] = useState('COST_BY_SERVICE')
+  const [cost, setCost] = useState<CostResult | null>(null)
+  const [costLoading, setCostLoading] = useState(false)
+  const [limitService, setLimitService] = useState('compute')
+  const [limits, setLimits] = useState<LimitsResult | null>(null)
+  const [limitsLoading, setLimitsLoading] = useState(false)
+  const [limitsFilter, setLimitsFilter] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -116,6 +148,49 @@ export default function ObservabilityPage() {
       setLoading(false)
     }
   }
+
+  async function queryCost() {
+    if (!accountId) { toastDanger('請先選擇 OCI 帳號'); return }
+    setCostLoading(true)
+    try {
+      const queryString = new URLSearchParams({
+        region, start: costStart, end: costEnd, granularity: costGranularity,
+        query_type: 'COST', report_type: costReportType,
+      })
+      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/cost?${queryString.toString()}`)
+      if (!response.ok) throw new Error(await readError(response))
+      setCost(await readJson<CostResult>(response))
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '查詢成本失敗')
+    } finally {
+      setCostLoading(false)
+    }
+  }
+
+  async function queryLimits(targetService = limitService) {
+    if (!accountId) { toastDanger('請先選擇 OCI 帳號'); return }
+    setLimitsLoading(true)
+    try {
+      const queryString = new URLSearchParams({ region, service: targetService })
+      const response = await apiFetch(`/api/oci-accounts/${encodeURIComponent(accountId)}/limits?${queryString.toString()}`)
+      if (!response.ok) throw new Error(await readError(response))
+      const payload = await readJson<LimitsResult>(response)
+      setLimits(payload)
+      if (payload.warnings?.length) toastDanger(payload.warnings.join('；'))
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '查詢配額失敗')
+    } finally {
+      setLimitsLoading(false)
+    }
+  }
+
+  const limitServices = limits?.services?.length ? limits.services : ['compute']
+  const filteredLimits = useMemo(() => {
+    const rows = limits?.rows ?? []
+    const needle = limitsFilter.trim().toLowerCase()
+    if (!needle) return rows
+    return rows.filter(row => row.name.toLowerCase().includes(needle) || row.description.toLowerCase().includes(needle))
+  }, [limits, limitsFilter])
 
   const max = Math.max(1, ...(series?.inbound ?? []), ...(series?.outbound ?? []))
   const inboundLine = buildPolyline(series?.inbound ?? [], max, 600, 160)
@@ -190,6 +265,110 @@ export default function ObservabilityPage() {
           </div>
         ) : (
           <p className="text-sm text-default-500">選擇 VNIC 與時間範圍後按「查詢流量」。</p>
+        )}
+      </Card.Content></Card>
+
+      <Card><Card.Content className="grid gap-4 p-4">
+        <div>
+          <h2 className="text-base font-semibold">成本分析</h2>
+          <p className="mt-1 text-xs text-default-500">Usage API，日期含結束當日；費用幣別以 OCI 回傳為準。</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="grid gap-1 text-sm"><span className="text-default-600">開始日期</span>
+            <input type="date" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costStart} onChange={e => setCostStart(e.target.value)} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">結束日期</span>
+            <input type="date" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costEnd} onChange={e => setCostEnd(e.target.value)} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">粒度</span>
+            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costGranularity} onChange={e => setCostGranularity(e.target.value)}>
+              <option value="DAILY">按天</option><option value="MONTHLY">按月</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">報表類型</span>
+            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={costReportType} onChange={e => setCostReportType(e.target.value)}>
+              <option value="COST_BY_SERVICE">按服務</option>
+              <option value="COST_BY_COMPARTMENT">按區間</option>
+              <option value="COST_BY_SERVICE_AND_SKU">按服務 + SKU</option>
+              <option value="MONTHLY_COST">月度費用</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" isDisabled={costLoading} onPress={queryCost}>
+            {costLoading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 查詢成本
+          </Button>
+          {cost && <span className="text-sm text-default-600">總計：{money(cost.totalCost, cost.currency)}（{cost.total} 筆）</span>}
+        </div>
+        {cost && cost.items.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="text-xs text-default-500">
+                <tr><th className="py-2">日期</th><th>服務</th><th>區間</th><th>描述</th><th>用量</th><th>費用</th></tr>
+              </thead>
+              <tbody>
+                {cost.items.slice(0, 100).map((item, index) => (
+                  <tr key={`${item.date}-${item.service}-${index}`} className="border-t border-default-100">
+                    <td className="py-2 text-xs">{item.date || '—'}</td>
+                    <td className="max-w-[180px] truncate text-xs" title={item.service}>{item.service || '—'}</td>
+                    <td className="max-w-[140px] truncate text-xs" title={item.compartmentName}>{item.compartmentName || '—'}</td>
+                    <td className="max-w-[220px] truncate text-xs" title={item.description || item.skuName}>{item.description || item.skuName || '—'}</td>
+                    <td className="text-xs">{item.quantity || 0} {item.unit || ''}</td>
+                    <td className="text-xs">{money(item.cost, item.currency || cost.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {cost.items.length > 100 && <p className="mt-2 text-xs text-default-500">僅顯示前 100 筆（共 {cost.items.length} 筆）</p>}
+          </div>
+        ) : (
+          <p className="text-sm text-default-500">{costLoading ? '查詢中…' : '選擇日期區間後按「查詢成本」。'}</p>
+        )}
+      </Card.Content></Card>
+
+      <Card><Card.Content className="grid gap-4 p-4">
+        <div>
+          <h2 className="text-base font-semibold">配額查詢</h2>
+          <p className="mt-1 text-xs text-default-500">Limits API；使用量以租戶根 compartment 查詢，無權限的服務會列在 warnings。</p>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="grid gap-1 text-sm"><span className="text-default-600">服務</span>
+            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={limitService} onChange={e => setLimitService(e.target.value)}>
+              {limitServices.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <Button size="sm" isDisabled={limitsLoading} onPress={() => queryLimits(limitService)}>
+            {limitsLoading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 查詢配額
+          </Button>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">過濾（名稱／描述）</span>
+            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={limitsFilter} onChange={e => setLimitsFilter(e.target.value)} />
+          </label>
+          {limits && <span className="text-sm text-default-600">{filteredLimits.length} 條</span>}
+        </div>
+        {limits && filteredLimits.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-sm">
+              <thead className="text-xs text-default-500">
+                <tr><th className="py-2">服務</th><th>名稱</th><th>描述</th><th>範圍</th><th>可用域</th><th>上限</th><th>已用</th><th>剩餘</th></tr>
+              </thead>
+              <tbody>
+                {filteredLimits.map((row, index) => (
+                  <tr key={`${row.name}-${row.availabilityDomain}-${index}`} className="border-t border-default-100">
+                    <td className="py-2 text-xs">{row.serviceName}</td>
+                    <td className="max-w-[190px] truncate text-xs" title={row.name}>{row.name}</td>
+                    <td className="max-w-[200px] truncate text-xs" title={row.description}>{row.description || '—'}</td>
+                    <td className="text-xs">{row.scopeType || '—'}</td>
+                    <td className="max-w-[110px] truncate text-xs" title={row.availabilityDomain}>{row.availabilityDomain || '全域'}</td>
+                    <td className="text-xs">{row.value}</td>
+                    <td className="text-xs">{row.used === null ? '—' : row.used}</td>
+                    <td className="text-xs">{row.available === null ? '—' : row.available}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-sm text-default-500">{limitsLoading ? '查詢中…' : '選擇服務後按「查詢配額」。'}</p>
         )}
       </Card.Content></Card>
     </div>

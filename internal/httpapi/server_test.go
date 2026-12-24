@@ -197,6 +197,25 @@ func (f *fakeOCI) GetTrafficData(ctx context.Context, region, compartment, vnicI
 func (f *fakeOCI) GetMonthlyTraffic(ctx context.Context, region, compartment, vnicID string, year, month int) (float64, float64, error) {
 	return 1024, 2048, nil
 }
+func (f *fakeOCI) GetCostAnalysis(ctx context.Context, region, startDate, endDate, granularity, queryType, reportType string) (*oci.CostAnalysis, error) {
+	return &oci.CostAnalysis{
+		Items: []oci.CostItem{{
+			Service: "Compute", Description: "B91217", SKUName: "VM.Standard.A1.Flex",
+			CompartmentName: "root", Region: region, Date: startDate, Cost: 1.25, Quantity: 1, Currency: "USD", Unit: "OCPU Hours",
+		}},
+		Total: 1, Currency: "USD", TotalCost: 1.25,
+	}, nil
+}
+func (f *fakeOCI) QueryLimits(ctx context.Context, region, compartment, service string) (*oci.LimitsReport, error) {
+	used, available := int64(1), int64(3)
+	return &oci.LimitsReport{
+		Rows: []oci.LimitRow{{
+			ServiceName: "compute", Name: "standard-a1-core-count", Description: "A1 cores",
+			ScopeType: "REGIONAL", Value: 4, Used: &used, Available: &available,
+		}},
+		Services: []string{"compute"}, Warnings: []string{},
+	}, nil
+}
 func intPtr(value int) *int { return &value }
 
 type client struct {

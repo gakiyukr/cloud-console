@@ -75,6 +75,8 @@ type OCIClient interface {
 	ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error)
 	GetTrafficData(ctx context.Context, region, compartment, vnicID string, start, end time.Time, interval string) (*oci.TrafficSeries, error)
 	GetMonthlyTraffic(ctx context.Context, region, compartment, vnicID string, year, month int) (float64, float64, error)
+	GetCostAnalysis(ctx context.Context, region, startDate, endDate, granularity, queryType, reportType string) (*oci.CostAnalysis, error)
+	QueryLimits(ctx context.Context, region, compartment, service string) (*oci.LimitsReport, error)
 }
 
 // Deps 是伺服器依賴；測試可替換 factory。
@@ -166,6 +168,8 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/oci-accounts/{id}/vnics", s.protected(s.handleOCIVNICsList))
 	mux.HandleFunc("GET /api/oci-accounts/{id}/traffic", s.protected(s.handleOCITraffic))
 	mux.HandleFunc("GET /api/oci-accounts/{id}/traffic/summary", s.protected(s.handleOCITrafficSummary))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/cost", s.protected(s.handleOCICost))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/limits", s.protected(s.handleOCILimits))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
 	mux.HandleFunc("GET /api/instances/{id}/alias", s.protected(s.handleInstanceAliasGet))
