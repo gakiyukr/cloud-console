@@ -10,7 +10,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { DeployModeTabs } from "./deploy-tabs";
-import { readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readJson, toastDanger } from "@/lib/api-client";
 import { regionLabel } from "@/lib/regions";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
@@ -98,7 +98,7 @@ export default function Ec2Page() {
   async function loadSshKeys() {
     setLoadingKeys(true);
     try {
-      const response = await fetch("/api/ssh-keys");
+      const response = await apiFetch("/api/ssh-keys");
       if (!response.ok) throw new Error("載入 SSH 公鑰失敗");
       const payload = await readJson<{ keys?: SshPublicKeyOption[] }>(response);
       const keys: SshPublicKeyOption[] = payload.keys || [];
@@ -122,7 +122,7 @@ export default function Ec2Page() {
     if (!accountId) return;
     try {
       // 讀帳號的區域快取（建立帳號時建立）；快取為空會自動回填
-      const response = await fetch(`/api/accounts/${accountId}/regions/cache?platform=ec2`);
+      const response = await apiFetch(`/api/accounts/${accountId}/regions/cache?platform=ec2`);
       if (!response.ok) throw new Error("載入 EC2 Region 失敗");
       const payload = await readJson<{ regions?: string[]; cached?: boolean }>(response);
       setRegions(payload.regions || []);
@@ -136,8 +136,8 @@ export default function Ec2Page() {
     setLoadingInitial(true);
     try {
       const [accountResponse, osResponse] = await Promise.all([
-        fetch("/api/accounts"),
-        fetch("/api/ec2/os-options"),
+        apiFetch("/api/accounts"),
+        apiFetch("/api/ec2/os-options"),
       ]);
       if (!accountResponse.ok || !osResponse.ok) {
         throw new Error("載入 EC2 部署選項失敗");
@@ -176,7 +176,7 @@ export default function Ec2Page() {
 
     setLoadingVpcs(true);
     try {
-      const response = await fetch(`/api/ec2/vpcs?account_id=${accountId}&region=${encodeURIComponent(region)}`);
+      const response = await apiFetch(`/api/ec2/vpcs?account_id=${accountId}&region=${encodeURIComponent(region)}`);
       if (!response.ok) throw new Error("載入 VPC 失敗");
       const payload = await readJson<{ vpcs?: SelectOption[] }>(response);
       setVpcs(payload.vpcs || []);
@@ -220,7 +220,7 @@ export default function Ec2Page() {
     setResult(null);
     appendProgress("開始部署一般 EC2");
     try {
-      const response = await fetch("/api/ec2/deploy", {
+      const response = await apiFetch("/api/ec2/deploy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

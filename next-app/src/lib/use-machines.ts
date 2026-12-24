@@ -5,7 +5,7 @@
 // 其餘行為在此統一，避免兩份 300 行的重複程式碼各自漂移。
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "@heroui/react/toast";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import type { MachineRow } from "@/components/machine-table";
 
@@ -61,7 +61,7 @@ export function useMachines(platform: Platform) {
 
   const loadMachines = useCallback(async () => {
     try {
-      const response = await fetch(`/api/machines?platform=${platform}`);
+      const response = await apiFetch(`/api/machines?platform=${platform}`);
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -85,7 +85,7 @@ export function useMachines(platform: Platform) {
   async function refresh() {
     setRefreshing(true);
     try {
-      const response = await fetch(`/api/machines?platform=${platform}`);
+      const response = await apiFetch(`/api/machines?platform=${platform}`);
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -109,7 +109,7 @@ export function useMachines(platform: Platform) {
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 3_000));
       try {
-        const response = await fetch(`/api/machines?platform=${platform}`);
+        const response = await apiFetch(`/api/machines?platform=${platform}`);
         if (!response.ok) continue;
         const rows = await readJson<MachineRow[]>(response);
         setMachines(rows);
@@ -127,7 +127,7 @@ export function useMachines(platform: Platform) {
   async function performAction(machine: MachineRow, action: PowerAction) {
     setActionPendingId(machine.id);
     try {
-      const response = await fetch(`/api/machines/${machine.id}/action`, {
+      const response = await apiFetch(`/api/machines/${machine.id}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
@@ -223,7 +223,7 @@ export function useMachines(platform: Platform) {
     setRebootIpPending(true);
     setActionPendingId(machine.id);
     try {
-      const response = await fetch(`/api/machines/${machine.id}/reboot-ip`, {
+      const response = await apiFetch(`/api/machines/${machine.id}/reboot-ip`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ includeIpv6: rebootIpIncludeIpv6 && !machine.isWavelength }),
@@ -257,7 +257,7 @@ export function useMachines(platform: Platform) {
     setIpv6Pending(true);
     setActionPendingId(machine.id);
     try {
-      const response = await fetch(`/api/machines/${machine.id}/ipv6`, { method: "POST" });
+      const response = await apiFetch(`/api/machines/${machine.id}/ipv6`, { method: "POST" });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ message?: string; warnings?: string[] }>(response);
       toast.success(payload.message || "IPv6 已開通");
@@ -281,7 +281,7 @@ export function useMachines(platform: Platform) {
     setFirewallPending(true);
     setActionPendingId(machine.id);
     try {
-      const response = await fetch(`/api/machines/${machine.id}/firewall`, { method: "POST" });
+      const response = await apiFetch(`/api/machines/${machine.id}/firewall`, { method: "POST" });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ message?: string; ipv6Opened?: boolean }>(response);
       toast.success(payload.message || "已開啟全部防火牆");

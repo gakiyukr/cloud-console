@@ -11,7 +11,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Modal } from "@heroui/react/modal";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { regionLabel } from "@/lib/regions";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -54,7 +54,7 @@ function isRegionActive(status: string) {
 
 async function fetchRegionCache(accountId: number, platform: "ec2" | "lightsail"): Promise<string[]> {
   try {
-    const response = await fetch(`/api/accounts/${accountId}/regions/cache?platform=${platform}&backfill=0`);
+    const response = await apiFetch(`/api/accounts/${accountId}/regions/cache?platform=${platform}&backfill=0`);
     if (!response.ok) return [];
     const payload = await readJson<{ regions?: string[] }>(response);
     return payload.regions || [];
@@ -151,7 +151,7 @@ export default function AccountsPage() {
 
   const loadProxies = useCallback(async () => {
     try {
-      const response = await fetch("/api/proxies");
+      const response = await apiFetch("/api/proxies");
       if (!response.ok) return;
       const payload = await readJson<{ proxies?: Array<{ id: number; name: string; protocol: string; host: string; port: number }> }>(response);
       setProxyOptions(payload.proxies || []);
@@ -175,7 +175,7 @@ export default function AccountsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch("/api/accounts");
+      const response = await apiFetch("/api/accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: AwsAccount[] }>(response);
       setAccounts(payload.accounts);
@@ -191,7 +191,7 @@ export default function AccountsPage() {
   const loadOciData = useCallback(async () => {
     setLoadingOci(true);
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccount[] }>(response);
       setOciAccounts(payload.accounts || []);
@@ -219,7 +219,7 @@ export default function AccountsPage() {
   async function refreshRegionCache(account: AwsAccount) {
     setRefreshingCacheId(account.id);
     try {
-      const response = await fetch(`/api/accounts/${account.id}/regions/cache`, { method: "POST" });
+      const response = await apiFetch(`/api/accounts/${account.id}/regions/cache`, { method: "POST" });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ message?: string }>(response);
       toast.success(payload.message || "區域快取已更新");
@@ -266,7 +266,7 @@ export default function AccountsPage() {
         body.secretAccessKey = accountForm.secretAccessKey;
         body.sessionToken = accountForm.sessionToken;
       }
-      const response = await fetch(editingAccountId ? `/api/accounts/${editingAccountId}` : "/api/accounts", {
+      const response = await apiFetch(editingAccountId ? `/api/accounts/${editingAccountId}` : "/api/accounts", {
         method: editingAccountId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -287,7 +287,7 @@ export default function AccountsPage() {
   async function testAccount(account: AwsAccount) {
     setTestingId(account.id);
     try {
-      const response = await fetch(`/api/accounts/${account.id}/test`, { method: "POST" });
+      const response = await apiFetch(`/api/accounts/${account.id}/test`, { method: "POST" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -305,7 +305,7 @@ export default function AccountsPage() {
       return;
     }
     try {
-      const response = await fetch(`/api/accounts/${account.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/accounts/${account.id}`, { method: "DELETE" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -325,7 +325,7 @@ export default function AccountsPage() {
   async function loadAccountRegions(accountId: number) {
     setLoadingRegions(true);
     try {
-      const response = await fetch(`/api/accounts/${accountId}/regions`);
+      const response = await apiFetch(`/api/accounts/${accountId}/regions`);
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -342,7 +342,7 @@ export default function AccountsPage() {
     if (!regionAccount) return;
     setEnablingRegion(region);
     try {
-      const response = await fetch(`/api/accounts/${regionAccount.id}/regions/enable`, {
+      const response = await apiFetch(`/api/accounts/${regionAccount.id}/regions/enable`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ region }),
@@ -416,7 +416,7 @@ export default function AccountsPage() {
   async function loadOciRegions(accountId: number) {
     setOciRegionsLoading(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${accountId}/regions?backfill=0`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/regions?backfill=0`);
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -432,7 +432,7 @@ export default function AccountsPage() {
   async function refreshOciRegions(accountId: number) {
     setOciRegionsRefreshing(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${accountId}/regions`, { method: "POST" });
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/regions`, { method: "POST" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -510,7 +510,7 @@ export default function AccountsPage() {
       if (!editingOciAccountId || ociAccountForm.privateKeyPem.trim()) {
         body.privateKeyPem = ociAccountForm.privateKeyPem;
       }
-      const response = await fetch(editingOciAccountId ? `/api/oci-accounts/${editingOciAccountId}` : "/api/oci-accounts", {
+      const response = await apiFetch(editingOciAccountId ? `/api/oci-accounts/${editingOciAccountId}` : "/api/oci-accounts", {
         method: editingOciAccountId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -535,7 +535,7 @@ export default function AccountsPage() {
   async function testOciAccount(account: OciAccount) {
     setTestingOciId(account.id);
     try {
-      const response = await fetch(`/api/oci-accounts/${account.id}/test`, { method: "POST" });
+      const response = await apiFetch(`/api/oci-accounts/${account.id}/test`, { method: "POST" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -553,7 +553,7 @@ export default function AccountsPage() {
       return;
     }
     try {
-      const response = await fetch(`/api/oci-accounts/${account.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/oci-accounts/${account.id}`, { method: "DELETE" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }

@@ -10,6 +10,7 @@ import {
   Globe2,
   KeyRound,
   LayoutDashboard,
+  LogOut,
   Menu,
   Network,
   ScrollText,
@@ -22,8 +23,8 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { readJson } from "@/lib/api-client";
-import { usePathname } from "next/navigation";
+import { apiFetch, clearCsrfToken, primeCsrfToken, readJson } from "@/lib/api-client";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 interface NavItem {
@@ -78,8 +79,11 @@ function isCurrentPath(pathname: string, href: string): boolean {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  // 側欄使用者資訊：查詢 /api/session 帶出登入 email；未登入時顯示佔位
+  const router = useRouter();
+  // 側欄使用者資訊：查詢 /api/session 帶出登入 email 與登入方式
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [authMethod, setAuthMethod] = useState<"sso" | "emergency" | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
   // 二級選單展開狀態：預設全開，可個別收起（純前端，不持久化）
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     aws: true,
@@ -91,11 +95,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch("/api/session");
+        const response = await apiFetch("/api/session");
         if (!response.ok) return;
-        const payload = await readJson<{ authenticated?: boolean; user?: { email: string } | null }>(response);
+        const payload = await readJson<{
+          authenticated?: boolean
+          user?: { email: string } | null
+          auth_method?: "sso" | "emergency"
+          csrf_token?: string
+        }>(response);
         if (!cancelled && payload.authenticated) {
           setUserEmail(payload.user?.email || null);
+          setAuthMethod(payload.auth_method || "sso");
+          primeCsrfToken(payload.csrf_token);
         }
       } catch {
         // session 查詢失敗不影響導覽
@@ -216,10 +227,33 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="grid size-9 place-items-center rounded-full bg-default text-sm font-semibold">
               {userEmail ? userEmail.slice(0, 1).toUpperCase() : "?"}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{userEmail || "SSO 使用者"}</p>
-              <p className="truncate text-xs text-muted">{userEmail ? "已登入" : "尚未連接 session"}</p>
+              <p className="truncate text-xs text-muted">
+                {authMethod === "emergency" ? "CLI 應急登入" : userEmail ? "SSO 已登入" : "尚未連接 session"}
+              </p>
             </div>
+            <Button
+              aria-label="登出"
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              isDisabled={loggingOut}
+              onPress={async () => {
+                if (loggingOut) return;
+                setLoggingOut(true);
+                try {
+                  await apiFetch("/api/logout", { method: "POST" });
+                } catch {
+                  // 登出請求失敗仍清除本地狀態並回登入頁
+                } finally {
+                  clearCsrfToken();
+                  router.replace("/login");
+                }
+              }}
+            >
+              <LogOut aria-hidden="true" size={16} />
+            </Button>
           </div>
         </div>
       </aside>
@@ -243,6 +277,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {authMethod === "emergency" ? (
+            <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
+              <KeyRound aria-hidden="true" size={16} />
+              目前為 CLI 應急登入工作階段（2 小時有效）。修復 SSO 後建議登出並改用 SSO 登入。
+            </div>
+          ) : null}
           {children}
         </main>
       </div>

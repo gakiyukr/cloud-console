@@ -5,9 +5,11 @@ import {
   appendOperationLog,
   createShareLink,
   listMachines,
+  listOciAccounts,
   listShareLinks,
   shareQuotaDay,
 } from "@/server/utils/db.js";
+import { normalizeOciShareTargets } from "@/server/utils/share-oci.js";
 import { errorResponse, jsonResponse, readJsonBody } from "@/server/utils/http.js";
 import { validateInput } from "@/server/utils/validate.js";
 import { getEnv } from "@/server/env";
@@ -63,23 +65,39 @@ export async function POST(request: Request): Promise<Response> {
   }
   const rawMachineIds: unknown[] = Array.isArray(body.machineIds) ? body.machineIds : [];
   const machineIds = [...new Set(rawMachineIds.map(value => Number(value)))];
-  if (machineIds.length === 0) {
-    return errorResponse(400, "請至少選擇一台機器。");
-  }
-  if (machineIds.length > MAX_MACHINES_PER_LINK) {
-    return errorResponse(400, `一條連結最多綁定 ${MAX_MACHINES_PER_LINK} 台機器。`);
-  }
   if (machineIds.some(id => !Number.isInteger(id) || id <= 0)) {
     return errorResponse(400, "機器選擇無效。");
+  }
+  const ociParsed = normalizeOciShareTargets(body.ociTargets);
+  if (!ociParsed.valid) {
+    return errorResponse(400, ociParsed.error || "OCI 實例清單格式無效");
+  }
+  const ociTargets = Array.isArray(ociParsed.targets) ? ociParsed.targets : [];
+  if (machineIds.length === 0 && ociTargets.length === 0) {
+    return errorResponse(400, "請至少選擇一台機器。");
+  }
+  if (machineIds.length + ociTargets.length > MAX_MACHINES_PER_LINK) {
+    return errorResponse(400, `一條連結最多綁定 ${MAX_MACHINES_PER_LINK} 台機器。`);
   }
   const knownIds = new Set<number>((await listMachines(env.DB)).map(machine => Number(machine.id)));
   const unknownIds = machineIds.filter(id => !knownIds.has(id));
   if (unknownIds.length > 0) {
     return errorResponse(400, "所選機器已不在清單內，請重新選擇。");
   }
+  if (ociTargets.length > 0) {
+    const ociAccounts = await listOciAccounts(env.DB);
+    const enabledAccountIds = new Set<number>(
+      ociAccounts
+        .filter((account: { id: number; enabled: boolean }) => account.enabled)
+        .map((account: { id: number }) => Number(account.id)),
+    );
+    if (ociTargets.some(target => !enabledAccountIds.has(target.accountId))) {
+      return errorResponse(400, "所選 OCI 帳號不存在或已停用。");
+    }
+  }
 
   const token = generateShareToken();
-  const created = await createShareLink(env.DB, { name: body.name, token, cooldownMinutes, machineIds, dailyLimit });
+  const created = await createShareLink(env.DB, { name: body.name, token, cooldownMinutes, machineIds, ociTargets, dailyLimit });
   if (!created) {
     return errorResponse(409, "連結建立失敗，請重試。");
   }
@@ -88,7 +106,7 @@ export async function POST(request: Request): Promise<Response> {
     await appendOperationLog(env.DB, {
       action: "share_link_create",
       status: "success",
-      detail: { share_link_id: created.id, name: body.name, machines: machineIds.length },
+      detail: { share_link_id: created.id, name: body.name, machines: machineIds.length, ociTargets: ociTargets.length },
     });
   } catch {
     // 日誌寫入失敗不影響建立結果
@@ -104,6 +122,7 @@ export async function POST(request: Request): Promise<Response> {
       cooldownMinutes,
       dailyLimit,
       machines: machineIds,
+      ociTargets,
     },
   }, { status: 201 });
 }

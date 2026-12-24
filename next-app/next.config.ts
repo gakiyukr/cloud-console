@@ -7,6 +7,20 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   reactStrictMode: true,
+  // 規格要求 SSO 失敗可導回 `/?login_error=<code>`；本專案 `/` 是受保護的
+  // console 首頁（SSR layout 會轉 /login 並遺失 query），因此在這裡先以
+  // 靜態 redirect 把錯誤參數轉發到純 SSO 登入頁。callback 正常錯誤導向
+  // 直接使用 /login?login_error=<code>，此規則僅為相容直接造訪根路徑。
+  async redirects() {
+    return [
+      {
+        source: "/",
+        has: [{ type: "query", key: "login_error", value: "(?<code>.+)" }],
+        destination: "/login?login_error=:code",
+        permanent: false,
+      },
+    ];
+  },
   // capjs-core 的 instrumentation（混淆腳本產生）會以動態 import 拉入
   // esbuild 與 javascript-obfuscator，兩者在 Workers 上皆不可用，且本專案
   // 不啟用 instrumentation（generateChallenge 未傳該選項）。lazy import 僅

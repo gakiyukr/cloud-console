@@ -483,6 +483,17 @@ function normalizeShareLink(row) {
   return row ? { ...row, enabled: Boolean(row.enabled) } : null;
 }
 
+/** 讀取連結綁定的 OCI 執行個體（含最後觸發時間）。 */
+async function listShareLinkOciTargets(db, shareLinkId) {
+  const { results } = await db
+    .prepare(`SELECT id, oci_account_id AS ociAccountId, region, instance_id AS instanceId,
+        display_name AS displayName, last_triggered_at AS lastTriggeredAt
+      FROM share_link_oci_targets WHERE share_link_id = ?1 ORDER BY id`)
+    .bind(shareLinkId)
+    .all();
+  return results;
+}
+
 /** 依主鍵取得單一連結與其綁定機器；不存在回 null。 */
 export async function getShareLinkById(db, id) {
   const row = await db
@@ -501,7 +512,8 @@ export async function getShareLinkById(db, id) {
       ORDER BY sm.machine_id`)
     .bind(link.id)
     .all();
-  return { ...link, machines: results };
+  const ociTargets = await listShareLinkOciTargets(db, link.id);
+  return { ...link, machines: results, ociTargets };
 }
 
 /**
@@ -509,7 +521,8 @@ export async function getShareLinkById(db, id) {
  * token 是 URL 即憑證，以明文比對 UNIQUE 索引；不存在回 null。
  * @returns {Promise<{id:number, name:string, token:string, cooldownMinutes:number,
  *   dailyLimit:number, enabled:boolean, createdAt:string, updatedAt:string, lastUsedAt:string|null,
- *   machines:Array<{id:number, name:string, region:string, lastTriggeredAt:number|null}>}|null>}
+ *   machines:Array<{id:number, name:string, region:string, lastTriggeredAt:number|null}>,
+ *   ociTargets:Array<{id:number, ociAccountId:number, region:string, instanceId:string, displayName:string, lastTriggeredAt:number|null}>}|null>}
  */
 export async function getShareLinkByToken(db, token) {
   if (!token) {
@@ -531,7 +544,8 @@ export async function getShareLinkByToken(db, token) {
       ORDER BY sm.machine_id`)
     .bind(link.id)
     .all();
-  return { ...link, machines: results };
+  const ociTargets = await listShareLinkOciTargets(db, link.id);
+  return { ...link, machines: results, ociTargets };
 }
 
 /**
@@ -560,12 +574,26 @@ export async function listShareLinks(db, day = null) {
       JOIN machines m ON m.id = sm.machine_id
       ORDER BY sm.machine_id`)
     .all();
+  const { results: ociBindings } = await db
+    .prepare(`SELECT share_link_id AS shareLinkId, id, oci_account_id AS ociAccountId, region,
+        instance_id AS instanceId, display_name AS displayName
+      FROM share_link_oci_targets ORDER BY id`)
+    .all();
   return results.map((link) => ({
     ...normalizeShareLink(link),
     ...(day ? { dailyUsed: usageMap.get(link.id) || 0 } : {}),
     machines: bindings
       .filter(binding => binding.shareLinkId === link.id)
       .map(({ id, name, region, instanceId }) => ({ id, name, region, instanceId })),
+    ociTargets: ociBindings
+      .filter(binding => binding.shareLinkId === link.id)
+      .map(target => ({
+        id: target.id,
+        ociAccountId: target.ociAccountId,
+        region: target.region,
+        instanceId: target.instanceId,
+        displayName: target.displayName,
+      })),
   }));
 }
 
@@ -588,6 +616,35 @@ export async function setShareLinkMachines(db, shareLinkId, machineIds) {
   );
 }
 
+/**
+ * 寫入或更新連結與 OCI 執行個體的綁定關聯；保留既有目標的 last_triggered_at。
+ * @param {D1Database} db
+ * @param {number} shareLinkId
+ * @param {Array<{ accountId:number, region:string, instanceId:string, displayName?:string }>} targets
+ */
+export async function setShareLinkOciTargets(db, shareLinkId, targets) {
+  const { results: existing } = await db
+    .prepare("SELECT id, oci_account_id AS ociAccountId, region, instance_id AS instanceId FROM share_link_oci_targets WHERE share_link_id = ?1")
+    .bind(shareLinkId)
+    .all();
+  const wanted = new Set(targets.map(target => `${target.accountId}|${target.region}|${target.instanceId}`));
+  const statements = existing
+    .filter(row => !wanted.has(`${row.ociAccountId}|${row.region}|${row.instanceId}`))
+    .map(row => db.prepare("DELETE FROM share_link_oci_targets WHERE id = ?1").bind(row.id));
+  for (const target of targets) {
+    statements.push(
+      db.prepare(`INSERT INTO share_link_oci_targets (share_link_id, oci_account_id, region, instance_id, display_name)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT(share_link_id, oci_account_id, region, instance_id)
+        DO UPDATE SET display_name = excluded.display_name`)
+        .bind(shareLinkId, target.accountId, target.region, target.instanceId, String(target.displayName || "")),
+    );
+  }
+  if (statements.length > 0) {
+    await db.batch(statements);
+  }
+}
+
 /** 寫入連結與機器的綁定關聯（呼叫端已確保機器存在）。 */
 async function bindShareLinkMachines(db, shareLinkId, machineIds) {
   if (machineIds.length === 0) {
@@ -600,9 +657,11 @@ async function bindShareLinkMachines(db, shareLinkId, machineIds) {
 
 /**
  * 建立連結；token 撞 UNIQUE 時回 null（呼叫端回 409/500 語意）。
+ * @param {D1Database} db
+ * @param {{ name: string, token: string, cooldownMinutes: number, machineIds: number[], ociTargets?: Array<{ accountId:number, region:string, instanceId:string, displayName?:string }>, dailyLimit?: number }} params
  * @returns {Promise<{id:number}|null>}
  */
-export async function createShareLink(db, { name, token, cooldownMinutes, machineIds, dailyLimit = 0 }) {
+export async function createShareLink(db, { name, token, cooldownMinutes, machineIds, ociTargets = [], dailyLimit = 0 }) {
   try {
     const result = await db
       .prepare("INSERT INTO share_links (name, token, cooldown_minutes, daily_limit) VALUES (?1, ?2, ?3, ?4)")
@@ -610,6 +669,7 @@ export async function createShareLink(db, { name, token, cooldownMinutes, machin
       .run();
     const id = result.meta.last_row_id;
     await bindShareLinkMachines(db, id, machineIds);
+    await setShareLinkOciTargets(db, id, ociTargets);
     return { id };
   } catch (error) {
     if (String(error?.message || error).includes("UNIQUE")) {
@@ -621,7 +681,7 @@ export async function createShareLink(db, { name, token, cooldownMinutes, machin
 
 /**
  * 部分更新連結；僅更新有提供的欄位。回傳更新後的連結，不存在回 null。
- * @param {{ name?: string, cooldownMinutes?: number, enabled?: boolean, machineIds?: number[], dailyLimit?: number }} updates
+ * @param {{ name?: string, cooldownMinutes?: number, enabled?: boolean, machineIds?: number[], ociTargets?: Array<{ accountId:number, region:string, instanceId:string, displayName?:string }>, dailyLimit?: number }} updates
  */
 export async function updateShareLink(db, id, updates) {
   const sets = [];
@@ -653,16 +713,21 @@ export async function updateShareLink(db, id, updates) {
     await setShareLinkMachines(db, id, updates.machineIds);
     await db.prepare("UPDATE share_links SET updated_at = datetime('now') WHERE id = ?1").bind(id).run();
   }
+  if (Array.isArray(updates.ociTargets)) {
+    await setShareLinkOciTargets(db, id, updates.ociTargets);
+    await db.prepare("UPDATE share_links SET updated_at = datetime('now') WHERE id = ?1").bind(id).run();
+  }
   return getShareLinkById(db, id);
 }
 
 /** 刪除連結與其綁定關聯；回傳是否確實刪除任一列。 */
 export async function deleteShareLink(db, id) {
   const results = await db.batch([
+    db.prepare("DELETE FROM share_link_oci_targets WHERE share_link_id = ?1").bind(id),
     db.prepare("DELETE FROM share_link_machines WHERE share_link_id = ?1").bind(id),
     db.prepare("DELETE FROM share_links WHERE id = ?1").bind(id),
   ]);
-  return (results[1].meta.changes ?? 0) > 0;
+  return (results[2].meta.changes ?? 0) > 0;
 }
 
 /**
@@ -685,6 +750,27 @@ export async function getShareLinkMachineBinding(db, shareLinkId, machineId) {
   return await db
     .prepare("SELECT share_link_id AS shareLinkId, machine_id AS machineId, last_triggered_at AS lastTriggeredAt FROM share_link_machines WHERE share_link_id = ?1 AND machine_id = ?2")
     .bind(shareLinkId, machineId)
+    .first() ?? null;
+}
+
+/**
+ * 原子搶取「連結×OCI 執行個體」的換 IP 觸發權（語意同 claimShareRotation）。
+ */
+export async function claimShareOciRotation(db, shareLinkId, targetId, now, cooldownMs) {
+  const result = await db
+    .prepare(`UPDATE share_link_oci_targets SET last_triggered_at = ?3
+      WHERE share_link_id = ?1 AND id = ?2
+        AND (?4 <= 0 OR last_triggered_at IS NULL OR last_triggered_at <= ?3 - ?4)`)
+    .bind(shareLinkId, targetId, now, cooldownMs)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+/** 讀取單一 OCI 綁定關聯（搶鎖失敗時計算剩餘冷卻用）；不存在回 null。 */
+export async function getShareLinkOciTargetBinding(db, shareLinkId, targetId) {
+  return await db
+    .prepare("SELECT id, last_triggered_at AS lastTriggeredAt FROM share_link_oci_targets WHERE share_link_id = ?1 AND id = ?2")
+    .bind(shareLinkId, targetId)
     .first() ?? null;
 }
 
@@ -1075,6 +1161,7 @@ export async function deleteOciAccount(db, id) {
   const account = await getOciAccountById(db, id);
   if (!account)
     return { deleted: false, reason: "not_found" };
+  await db.prepare("DELETE FROM share_link_oci_targets WHERE oci_account_id = ?1").bind(id).run();
   const result = await db.prepare("DELETE FROM oci_accounts WHERE id = ?1").bind(id).run();
   if (account.isDefault) {
     const next = (await listOciAccounts(db)).find(item => item.enabled);

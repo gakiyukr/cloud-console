@@ -20,7 +20,7 @@ import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { isTransitionState, lifecycleLabel, truncateOcid } from "@/lib/ocid";
 import { CustomSelect } from "@/components/ui/select";
@@ -139,7 +139,7 @@ export default function InstancesPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -160,7 +160,7 @@ export default function InstancesPage() {
       if (activeFilter) query.set("region", activeFilter);
       // 預設讀後端快取；只有「重新整理」才即時呼叫 OCI 並回寫
       if (refresh) query.set("refresh", "1");
-      const response = await fetch(`/api/instances?${query.toString()}`);
+      const response = await apiFetch(`/api/instances?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{
         instances: InstanceRow[],
@@ -199,7 +199,7 @@ export default function InstancesPage() {
       return;
     }
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
       if (!response.ok) return;
       const payload = await readJson<{ regions?: Array<{ region: string, status?: string }> }>(response);
       const raw = payload.regions || [];
@@ -258,7 +258,7 @@ export default function InstancesPage() {
         if (accountId) params.set("account_id", accountId);
         if (instanceRegion) params.set("region", instanceRegion);
         const qs = params.toString();
-        const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}${qs ? `?${qs}` : ""}`);
+        const response = await apiFetch(`/api/instances/${encodeURIComponent(instanceId)}${qs ? `?${qs}` : ""}`);
         if (response.ok) {
           const payload = await readJson<{ instance: { lifecycleState: string } }>(response);
           setInstances(previous => previous.map(row => row.id === instanceId
@@ -304,7 +304,7 @@ export default function InstancesPage() {
       if (accountId) params.set("account_id", accountId);
       if (instance.region) params.set("region", instance.region);
       const qs = params.toString();
-      const response = await fetch(`/api/instances/${encodeURIComponent(instance.id)}${qs ? `?${qs}` : ""}`);
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(instance.id)}${qs ? `?${qs}` : ""}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ instance: { lifecycleState: string, displayName?: string, shape?: string, availabilityDomain?: string } }>(response);
       setInstances(previous => previous.map(row => row.id === instance.id
@@ -338,7 +338,7 @@ export default function InstancesPage() {
         : action;
     setPowerSubmitting(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(instance.id)}/action`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(instance.id)}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: resolvedAction, accountId, region: instance.region || undefined }),
@@ -378,7 +378,7 @@ export default function InstancesPage() {
         if (dnsRecord.trim()) payload.dnsRecord = dnsRecord.trim();
         if (dnsRecord.trim() && dnsProxied) payload.dnsProxied = true;
       }
-      const response = await fetch(`/api/instances/${encodeURIComponent(operation.instance.id)}/${operation.kind}`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(operation.instance.id)}/${operation.kind}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -435,7 +435,7 @@ export default function InstancesPage() {
       };
       if (specOcpus.trim()) body.ocpus = Number(specOcpus);
       if (specMemory.trim()) body.memoryInGBs = Number(specMemory);
-      const response = await fetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/spec`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/spec`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -456,7 +456,7 @@ export default function InstancesPage() {
     if (!settingsTarget) return;
     setSettingsPending(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/name`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/name`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -481,7 +481,7 @@ export default function InstancesPage() {
     if (!settingsTarget) return;
     setSettingsPending(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/root-password`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/root-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -509,7 +509,7 @@ export default function InstancesPage() {
     if (!settingsTarget) return;
     setSettingsPending(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/ipv6`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(settingsTarget.id)}/ipv6`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, region: settingsTarget.region || undefined }),
@@ -535,7 +535,7 @@ export default function InstancesPage() {
     }
     setCidrsLoading(true);
     try {
-      const response = await fetch(`/api/instances/oci-cidrs?region=${encodeURIComponent(targetRegion)}`);
+      const response = await apiFetch(`/api/instances/oci-cidrs?region=${encodeURIComponent(targetRegion)}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ cidrs: string[] }>(response);
       setCidrSuggestions(payload.cidrs);
@@ -554,7 +554,7 @@ export default function InstancesPage() {
     if (!terminatingInstance) return;
     setTerminating(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(terminatingInstance.id)}`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(terminatingInstance.id)}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, preserveBootVolume, region: terminatingInstance.region || undefined }),
@@ -579,7 +579,7 @@ export default function InstancesPage() {
     if (!editingAliasInstance) return;
     setSavingAlias(true);
     try {
-      const response = await fetch(`/api/instances/${encodeURIComponent(editingAliasInstance.id)}/alias`, {
+      const response = await apiFetch(`/api/instances/${encodeURIComponent(editingAliasInstance.id)}/alias`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ alias: aliasValue, notes: notesValue }),

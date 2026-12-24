@@ -1,18 +1,27 @@
 'use client'
 
-// SSO 登入頁：點擊後導向 /api/auth/login（302 至 IdP 授權端點）。
-// callback 完成後帶 session 回到主控台；失敗則回到本頁並帶 error 代碼。
+// 純 SSO 登入頁：只有「使用 SSO 登入」按鈕，不提供帳密表單、註冊或應急登入
+// 入口。callback 失敗一律回到這裡（/login?login_error=<固定錯誤碼>），
+// 顯示友善訊息後使用者可再點一次 SSO；頁面本身不自動跳轉（避免把錯誤頁
+// 變成無限導向啟動端點的迴圈）。
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CloudCog, Loader2, LogIn, ShieldCheck } from "lucide-react";
 import { Button } from "@heroui/react/button";
+import { sanitizeNext } from "@/lib/sanitize-next.js";
 
 const ERROR_MESSAGES: Record<string, string> = {
   configuration: "伺服器尚未完成 SSO 設定。",
+  sso_disabled: "SSO 目前已停用，請使用伺服器 CLI 應急登入修復設定。",
   idp_error: "登入流程被 IdP 中止，請再試一次。",
+  access_denied: "IdP 拒絕了本次登入（可能取消授權或帳號不符）。",
+  login_required: "IdP 要求重新登入，請再試一次。",
   state_mismatch: "登入流程已逾時或狀態不符，請重新登入。",
-  email_not_allowed: "此帳號未獲授權使用本主控台。",
+  oidc_failed: "登入驗證失敗，請再試一次；若持續失敗請以 CLI 應急登入檢查設定。",
   verification_failed: "登入驗證失敗，請再試一次。",
+  owner_mismatch: "此帳號與主控台綁定的擁有者身分不符。",
+  email_unverified: "此帳號的 Email 尚未通過 IdP 驗證，無法登入。",
+  email_not_allowed: "此帳號未獲授權使用本主控台。",
 };
 
 function SignInContent() {
@@ -20,16 +29,18 @@ function SignInContent() {
   const searchParams = useSearchParams();
   const [isRedirecting, setIsRedirecting] = useState(false);
 
-  const code = searchParams.get("error") || "";
-  const errorMessage = code ? (ERROR_MESSAGES[code] || "登入失敗，請再試一次。") : "";
-  const needsSetup = code === "configuration";
+  const rawCode = searchParams.get("login_error") || searchParams.get("error") || "";
+  const errorMessage = rawCode ? (ERROR_MESSAGES[rawCode] || "登入失敗，請再試一次。") : "";
+  const nextPath = sanitizeNext(searchParams.get("next"));
+  const startUrl = nextPath === "/"
+    ? "/api/auth/oidc/start"
+    : `/api/auth/oidc/start?next=${encodeURIComponent(nextPath)}`;
 
   function startLogin() {
     if (isRedirecting) return;
     setIsRedirecting(true);
-    // 必須整頁導向：/api/auth/login 會 302 至外部 IdP，router.push 不適用
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.href = "/api/auth/login";
+    // 必須整頁導向：啟動端點會 302 至外部 IdP，router.push 不適用
+    window.location.href = startUrl;
   }
 
   function clearError() {
@@ -75,7 +86,7 @@ function SignInContent() {
         <p className="relative z-10 text-xs text-white/40">部署、電源與憑證，集中在一個主控台。</p>
       </div>
 
-      {/* 右側登入表單 */}
+      {/* 右側登入卡：僅 SSO，一個按鈕 */}
       <main className="grid place-items-center px-6 py-12">
         <div className="grid w-full max-w-sm gap-6">
           <div className="grid gap-2 text-center">
@@ -86,14 +97,13 @@ function SignInContent() {
             <p className="text-balance text-sm text-muted">透過 SSO 驗證身分以繼續</p>
           </div>
           {errorMessage ? (
-            <button type="button" onClick={clearError} className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-left text-sm text-danger">
+            <button
+              type="button"
+              onClick={clearError}
+              className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-left text-sm text-danger"
+            >
               {errorMessage}
             </button>
-          ) : null}
-          {needsSetup ? (
-            <a href="/setup" className="text-center text-sm underline-offset-4 hover:underline">
-              前往初始設定（OOBE）
-            </a>
           ) : null}
           <Button className="w-full" size="lg" isDisabled={isRedirecting} onPress={startLogin}>
             {isRedirecting ? <Loader2 aria-hidden size={16} className="animate-spin" /> : <LogIn aria-hidden size={16} />}
@@ -101,7 +111,7 @@ function SignInContent() {
           </Button>
           <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted">
             <ShieldCheck aria-hidden="true" size={14} />
-            僅允許清單內的 email 登入
+            僅允許擁有者帳號登入；應急入口僅限伺服器 CLI
           </p>
         </div>
       </main>

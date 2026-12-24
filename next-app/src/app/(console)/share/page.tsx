@@ -12,14 +12,23 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Modal } from "@heroui/react/modal";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OciShareTargetPicker, type OciShareTarget } from "@/components/oci-share-target-picker";
 
 interface ShareLinkMachine {
   id: number
   name: string
   region: string
   instanceId?: string
+}
+
+interface ShareLinkOciTarget {
+  id: number
+  ociAccountId: number
+  region: string
+  instanceId: string
+  displayName: string
 }
 
 interface ShareLinkRow {
@@ -34,6 +43,7 @@ interface ShareLinkRow {
   updatedAt: string
   lastUsedAt: string | null
   machines: ShareLinkMachine[]
+  ociTargets: ShareLinkOciTarget[]
 }
 
 // GET /api/machines 的列（建立表單的候選機器）
@@ -64,11 +74,13 @@ export default function ShareLinksPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ name: "", cooldownMinutes: "5", dailyLimit: "0" });
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedOciTargets, setSelectedOciTargets] = useState<OciShareTarget[]>([]);
   // 編輯連結
   const [editTarget, setEditTarget] = useState<ShareLinkRow | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState({ name: "", cooldownMinutes: "5", dailyLimit: "0" });
   const [editSelectedIds, setEditSelectedIds] = useState<number[]>([]);
+  const [editSelectedOciTargets, setEditSelectedOciTargets] = useState<OciShareTarget[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ShareLinkRow | null>(null);
@@ -80,9 +92,9 @@ export default function ShareLinksPage() {
   async function loadData() {
     try {
       const [linksResponse, machinesResponse, settingsResponse] = await Promise.all([
-        fetch("/api/share-links"),
-        fetch("/api/machines"),
-        fetch("/api/share-settings"),
+        apiFetch("/api/share-links"),
+        apiFetch("/api/machines"),
+        apiFetch("/api/share-settings"),
       ]);
       if (!linksResponse.ok) throw new Error("載入分享連結失敗");
       if (!machinesResponse.ok) throw new Error("載入機器清單失敗");
@@ -90,7 +102,10 @@ export default function ShareLinksPage() {
       const linksPayload = await readJson<{ links?: ShareLinkRow[] }>(linksResponse);
       const machinesPayload = await readJson<MachineOption[]>(machinesResponse);
       const settingsPayload = await readJson<{ captchaEnabled?: boolean }>(settingsResponse);
-      setLinks(linksPayload.links || []);
+      setLinks((linksPayload.links || []).map(link => ({
+        ...link,
+        ociTargets: Array.isArray(link.ociTargets) ? link.ociTargets : [],
+      })));
       setMachines(machinesPayload);
       setCaptchaEnabled(Boolean(settingsPayload.captchaEnabled));
     } catch (error) {
@@ -119,7 +134,7 @@ export default function ShareLinksPage() {
   async function createLink() {
     setCreating(true);
     try {
-      const response = await fetch("/api/share-links", {
+      const response = await apiFetch("/api/share-links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -127,6 +142,7 @@ export default function ShareLinksPage() {
           cooldownMinutes: Number(form.cooldownMinutes),
           dailyLimit: Number(form.dailyLimit),
           machineIds: selectedIds,
+          ociTargets: selectedOciTargets,
         }),
       });
       if (!response.ok) {
@@ -137,6 +153,7 @@ export default function ShareLinksPage() {
       setCreateOpen(false);
       setForm({ name: "", cooldownMinutes: "5", dailyLimit: "0" });
       setSelectedIds([]);
+      setSelectedOciTargets([]);
       await loadData();
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : "建立分享連結失敗");
@@ -149,6 +166,12 @@ export default function ShareLinksPage() {
     setEditTarget(link);
     setEditForm({ name: link.name, cooldownMinutes: String(link.cooldownMinutes), dailyLimit: String(link.dailyLimit) });
     setEditSelectedIds(link.machines.map(machine => machine.id));
+    setEditSelectedOciTargets((link.ociTargets || []).map(target => ({
+      accountId: target.ociAccountId,
+      region: target.region,
+      instanceId: target.instanceId,
+      displayName: target.displayName,
+    })));
     setEditOpen(true);
   }
 
@@ -161,7 +184,7 @@ export default function ShareLinksPage() {
     if (!editTarget) return;
     setSavingEdit(true);
     try {
-      const response = await fetch(`/api/share-links/${editTarget.id}`, {
+      const response = await apiFetch(`/api/share-links/${editTarget.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -169,6 +192,7 @@ export default function ShareLinksPage() {
           cooldownMinutes: Number(editForm.cooldownMinutes),
           dailyLimit: Number(editForm.dailyLimit),
           machineIds: editSelectedIds,
+          ociTargets: editSelectedOciTargets,
         }),
       });
       if (!response.ok) {
@@ -187,7 +211,7 @@ export default function ShareLinksPage() {
 
   async function toggleEnabled(link: ShareLinkRow) {
     try {
-      const response = await fetch(`/api/share-links/${link.id}`, {
+      const response = await apiFetch(`/api/share-links/${link.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !link.enabled }),
@@ -214,7 +238,7 @@ export default function ShareLinksPage() {
     setDeleteTarget(null);
     setDeleting(true);
     try {
-      const response = await fetch(`/api/share-links/${link.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/share-links/${link.id}`, { method: "DELETE" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -310,6 +334,10 @@ export default function ShareLinksPage() {
                       }
                       return machine.instanceId || machine.name || "未命名機器";
                     }).join("、") || "—"}
+                  </span>
+                  <span>
+                    OCI 實例：
+                    {(link.ociTargets || []).map(target => `${target.displayName || target.instanceId}（${target.region}）`).join("、") || "—"}
                   </span>
                   <span>
                     每日上限：{link.dailyLimit > 0
@@ -415,11 +443,14 @@ export default function ShareLinksPage() {
                     ))}
                   </div>
                 )}
+                {createOpen ? (
+                  <OciShareTargetPicker selected={selectedOciTargets} onChange={setSelectedOciTargets} />
+                ) : null}
               </div>
             </Modal.Body>
             <Modal.Footer>
               <Button variant="secondary" onPress={() => setCreateOpen(false)}>取消</Button>
-              <Button isDisabled={creating || !form.name || selectedIds.length === 0} onPress={createLink}>
+              <Button isDisabled={creating || !form.name || (selectedIds.length === 0 && selectedOciTargets.length === 0)} onPress={createLink}>
                 {creating ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Link2 aria-hidden size={16} className="mr-2" />}
                 建立
               </Button>
@@ -507,11 +538,14 @@ export default function ShareLinksPage() {
                     ))}
                   </div>
                 )}
+                {editOpen ? (
+                  <OciShareTargetPicker selected={editSelectedOciTargets} onChange={setEditSelectedOciTargets} />
+                ) : null}
               </div>
             </Modal.Body>
             <Modal.Footer>
               <Button variant="secondary" onPress={() => setEditOpen(false)}>取消</Button>
-              <Button isDisabled={savingEdit || !editForm.name.trim() || editSelectedIds.length === 0} onPress={saveEdit}>
+              <Button isDisabled={savingEdit || !editForm.name.trim() || (editSelectedIds.length === 0 && editSelectedOciTargets.length === 0)} onPress={saveEdit}>
                 {savingEdit ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : null}
                 儲存變更
               </Button>

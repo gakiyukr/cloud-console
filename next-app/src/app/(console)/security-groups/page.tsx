@@ -9,7 +9,7 @@ import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CustomSelect } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { KNOWN_PROTOCOLS, normalizeProtocol } from "@/lib/security-group-protocol.js";
 
 type Direction = "ingress" | "egress";
@@ -160,7 +160,7 @@ export default function SecurityGroupsPage() {
       setRegions([]);
       return [];
     }
-    const response = await fetch(`/api/accounts/${encodeURIComponent(targetAccountId)}/regions/cache?platform=ec2`);
+    const response = await apiFetch(`/api/accounts/${encodeURIComponent(targetAccountId)}/regions/cache?platform=ec2`);
     if (!response.ok) throw new Error(await readError(response));
     const payload = await readJson<{ regions?: string[] }>(response);
     const items = Array.isArray(payload.regions) ? payload.regions : [];
@@ -175,7 +175,7 @@ export default function SecurityGroupsPage() {
       return [];
     }
     const query = new URLSearchParams({ account_id: targetAccountId, region: targetRegion });
-    const response = await fetch(`/api/ec2/vpcs?${query.toString()}`);
+    const response = await apiFetch(`/api/ec2/vpcs?${query.toString()}`);
     if (!response.ok) throw new Error(await readError(response));
     const payload = await readJson<{ vpcs?: SelectOption[] }>(response);
     const items = Array.isArray(payload.vpcs) ? payload.vpcs : [];
@@ -196,7 +196,7 @@ export default function SecurityGroupsPage() {
     try {
       const query = new URLSearchParams({ account_id: targetAccountId, region: targetRegion });
       if (targetVpcId) query.set("vpc_id", targetVpcId);
-      const response = await fetch(`/api/ec2/security-groups?${query.toString()}`);
+      const response = await apiFetch(`/api/ec2/security-groups?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ groups?: SecurityGroup[] }>(response);
       const items = (Array.isArray(payload.groups) ? payload.groups : []).map(group => ({
@@ -230,7 +230,7 @@ export default function SecurityGroupsPage() {
     setLoadingInterfaces(true);
     try {
       const query = new URLSearchParams({ account_id: targetAccountId, region: targetRegion, vpc_id: targetVpcId });
-      const response = await fetch(`/api/ec2/network-interfaces?${query.toString()}`);
+      const response = await apiFetch(`/api/ec2/network-interfaces?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ interfaces?: AwsNetworkInterface[] }>(response);
       const items = (Array.isArray(payload.interfaces) ? payload.interfaces : []).map(item => ({
@@ -255,7 +255,7 @@ export default function SecurityGroupsPage() {
     void (async () => {
       setLoading(true);
       try {
-        const response = await fetch("/api/accounts");
+        const response = await apiFetch("/api/accounts");
         if (!response.ok) throw new Error(await readError(response));
         const payload = await readJson<{ accounts?: AwsAccountOption[] }>(response);
         const enabled = (Array.isArray(payload.accounts) ? payload.accounts : []).filter(account => account.enabled);
@@ -399,7 +399,7 @@ export default function SecurityGroupsPage() {
     if (ruleDraft.ruleId) body.ruleId = ruleDraft.ruleId;
     setSavingRule(true);
     try {
-      const response = await fetch(`/api/ec2/security-groups/${encodeURIComponent(ruleDraft.groupId)}/rules`, {
+      const response = await apiFetch(`/api/ec2/security-groups/${encodeURIComponent(ruleDraft.groupId)}/rules`, {
         method: ruleDraft.ruleId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -426,7 +426,7 @@ export default function SecurityGroupsPage() {
     }
     setCreatingGroup(true);
     try {
-      const response = await fetch("/api/ec2/security-groups", {
+      const response = await apiFetch("/api/ec2/security-groups", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -458,7 +458,7 @@ export default function SecurityGroupsPage() {
     if (!groupToDelete) return;
     setDeletingGroup(true);
     try {
-      const response = await fetch(`/api/ec2/security-groups/${encodeURIComponent(groupToDelete.groupId)}`, {
+      const response = await apiFetch(`/api/ec2/security-groups/${encodeURIComponent(groupToDelete.groupId)}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: Number(accountId), region }),
@@ -480,7 +480,7 @@ export default function SecurityGroupsPage() {
     if (!ruleToDelete) return;
     setDeletingRule(true);
     try {
-      const response = await fetch(`/api/ec2/security-groups/${encodeURIComponent(ruleToDelete.group.groupId)}/rules`, {
+      const response = await apiFetch(`/api/ec2/security-groups/${encodeURIComponent(ruleToDelete.group.groupId)}/rules`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -511,7 +511,7 @@ export default function SecurityGroupsPage() {
     }
     setSavingInterfaceId(networkInterfaceId);
     try {
-      const response = await fetch(`/api/ec2/network-interfaces/${encodeURIComponent(networkInterfaceId)}/security-groups`, {
+      const response = await apiFetch(`/api/ec2/network-interfaces/${encodeURIComponent(networkInterfaceId)}/security-groups`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: Number(accountId), region, groupIds }),

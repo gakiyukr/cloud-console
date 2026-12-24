@@ -9,6 +9,9 @@ import { getActiveCaptchaProviders, isShareCaptchaEnabled } from "@/server/utils
 import { mergeMachineStates } from "@/server/utils/power.js";
 import { mergeLightsailStates } from "@/server/utils/lightsail-power.js";
 import { resolveAwsAccount } from "@/server/utils/aws-account.js";
+import { resolveOciAccount } from "@/server/utils/oci-account.js";
+import { getInstance } from "@/server/utils/oci-compute.js";
+import { getPrimaryVnic } from "@/server/utils/oci-network.js";
 import { getEnv } from "@/server/env";
 
 export async function GET(
@@ -57,6 +60,45 @@ export async function GET(
     }
   }));
 
+  // OCI 目標：逐一查 GetInstance + 主 VNIC 公網 IP；單台失敗降級為查詢失敗，不影響其他目標。
+  const ociTargets = Array.isArray(link.ociTargets) ? link.ociTargets : [];
+  const ociRows = await Promise.all(ociTargets.map(async (target: {
+    id: number
+    ociAccountId: number
+    region: string
+    instanceId: string
+    displayName: string
+    lastTriggeredAt: number | null
+  }) => {
+    let state: string | null = null;
+    let publicIpAddress: string | null = null;
+    try {
+      const resolved = await resolveOciAccount(env, target.ociAccountId, { region: target.region });
+      const ctx = { account: resolved.ociAccount, privateKeyPem: resolved.privateKeyPem };
+      const instance = await getInstance(ctx, target.instanceId);
+      state = String(instance?.lifecycleState || "").toLowerCase() || null;
+      const vnicInfo = await getPrimaryVnic(ctx, {
+        instanceId: target.instanceId,
+        compartmentOcid: ctx.account.compartmentOcid,
+      });
+      publicIpAddress = String(vnicInfo?.vnic?.publicIp || "") || null;
+    } catch {
+      state = "查詢失敗";
+    }
+    const cooldownUntil = cooldownMs > 0 && target.lastTriggeredAt
+      ? target.lastTriggeredAt + cooldownMs
+      : null;
+    return {
+      key: `oci:${target.id}`,
+      id: null,
+      ociTargetId: target.id,
+      name: target.displayName || target.instanceId,
+      state,
+      publicIpAddress,
+      cooldownUntil,
+    };
+  }));
+
   const captchaEnabled = await isShareCaptchaEnabled(env.DB);
   const activeProviders = captchaEnabled ? await getActiveCaptchaProviders(env) : [];
   const isCaptchaActive = captchaEnabled && activeProviders.length > 0;
@@ -80,19 +122,23 @@ export async function GET(
       endpoint: capProvider.endpoint,
       siteKey: capProvider.siteKey,
     } : null,
-    machines: machines.map(machine => {
-      const row = rows.get(machine.id) || {};
-      const lastTriggeredAt = link.machines.find(bound => bound.id === machine.id)?.lastTriggeredAt ?? null;
-      const cooldownUntil = cooldownMs > 0 && lastTriggeredAt
-        ? lastTriggeredAt + cooldownMs
-        : null;
-      return {
-        id: machine.id,
-        name: row.name || machine.name,
-        state: row.state ?? null,
-        publicIpAddress: row.publicIpAddress ?? null,
-        cooldownUntil,
-      };
-    }),
+    machines: [
+      ...machines.map(machine => {
+        const row = rows.get(machine.id) || {};
+        const lastTriggeredAt = link.machines.find(bound => bound.id === machine.id)?.lastTriggeredAt ?? null;
+        const cooldownUntil = cooldownMs > 0 && lastTriggeredAt
+          ? lastTriggeredAt + cooldownMs
+          : null;
+        return {
+          key: `aws:${machine.id}`,
+          id: machine.id,
+          name: row.name || machine.name,
+          state: row.state ?? null,
+          publicIpAddress: row.publicIpAddress ?? null,
+          cooldownUntil,
+        };
+      }),
+      ...ociRows,
+    ],
   });
 }

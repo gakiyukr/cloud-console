@@ -9,7 +9,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Table } from "@/components/table-lazy";
 import { NoSsr } from "@/components/no-ssr";
-import { readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readJson, toastDanger } from "@/lib/api-client";
 import { CustomSelect } from "@/components/ui/select";
 
 interface OperationLog {
@@ -35,6 +35,7 @@ const ACTION_LABELS: Record<string, string> = {
   terminate: "終止執行個體",
   "reboot-ip": "更換公網 IP",
   "open-firewall": "開防火牆",
+  "update-firewall": "更新防火牆規則",
   "enable-ipv6": "開通 IPv6",
   machine_remove: "自清單移除機器",
   init_zone: "初始化 WL Zone",
@@ -82,7 +83,7 @@ export default function LogsPage() {
       if (filters.action) query.set("action", filters.action);
       if (filters.status) query.set("status", filters.status);
       if (filters.accountId) query.set("account_id", filters.accountId);
-      const response = await fetch(`/api/logs?${query.toString()}`);
+      const response = await apiFetch(`/api/logs?${query.toString()}`);
       if (!response.ok) throw new Error("載入操作日誌失敗");
       const payload = await readJson<{ logs?: OperationLog[] }>(response);
       setLogs(payload.logs || []);
@@ -98,7 +99,7 @@ export default function LogsPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `aws-console-operation-logs-${new Date().toISOString().replaceAll(":", "-")}.json`;
+    link.download = `cloud-console-operation-logs-${new Date().toISOString().replaceAll(":", "-")}.json`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -107,7 +108,7 @@ export default function LogsPage() {
     let cancelled = false;
     async function init() {
       try {
-        const response = await fetch("/api/accounts");
+        const response = await apiFetch("/api/accounts");
         if (!response.ok) throw new Error();
         const payload = await readJson<{ accounts: AwsAccountOption[] }>(response);
         if (!cancelled) setAccounts(payload.accounts);

@@ -11,7 +11,7 @@ import { toast } from "@heroui/react/toast";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Chip } from "@/components/chip";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
 import { CustomSelect } from "@/components/ui/select";
@@ -121,7 +121,7 @@ export default function NewInstancePage() {
   const loadSshKeys = useCallback(async () => {
     setLoadingKeys(true);
     try {
-      const response = await fetch("/api/ssh-keys");
+      const response = await apiFetch("/api/ssh-keys");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ keys: SshPublicKeyOption[] }>(response);
       const keys = payload.keys || [];
@@ -149,7 +149,7 @@ export default function NewInstancePage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -167,7 +167,7 @@ export default function NewInstancePage() {
       const params = new URLSearchParams();
       if (targetAccountId) params.set("account_id", targetAccountId);
       if (targetRegion) params.set("region", targetRegion);
-      const response = await fetch(`/api/instances/create-options?${params.toString()}`);
+      const response = await apiFetch(`/api/instances/create-options?${params.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<CreateOptions>(response);
       setOptions(payload);
@@ -212,7 +212,7 @@ export default function NewInstancePage() {
       const params = new URLSearchParams({ shape: targetShape });
       if (targetAccountId) params.set("account_id", targetAccountId);
       if (targetRegion) params.set("region", targetRegion);
-      const response = await fetch(`/api/instances/create-options/images?${params.toString()}`);
+      const response = await apiFetch(`/api/instances/create-options/images?${params.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ images: OciImage[] }>(response);
       setImages(payload.images);
@@ -226,7 +226,7 @@ export default function NewInstancePage() {
   // 訂閱區域清單（單次呼叫；快取空時後端自動回填，失敗時回退帳號預設區域）
   const loadSubscribedRegions = useCallback(async (targetAccountId: string, fallbackRegion = "") => {
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
       if (response.ok) {
         const payload = await readJson<{ regions?: Array<{ region: string, isHomeRegion: boolean, status?: string }> }>(response);
         const raw = payload.regions || [];
@@ -367,7 +367,7 @@ export default function NewInstancePage() {
     setInitializingNetwork(true);
     setNetworkStage("");
     try {
-      const response = await fetch("/api/instances/network/init", {
+      const response = await apiFetch("/api/instances/network/init", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, region }),
@@ -422,7 +422,7 @@ export default function NewInstancePage() {
     });
     try {
       appendLog(`送出 LaunchInstance（${shape}）…`);
-      const response = await fetch("/api/instances/create", {
+      const response = await apiFetch("/api/instances/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

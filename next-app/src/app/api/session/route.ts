@@ -1,38 +1,11 @@
-// GET /api/session：回報目前請求是否帶有效 session。
-// 供前端路由守衛在進入受保護頁面前查詢，未認證時回 200
-// （authenticated: false）而非 401，避免前端把「尚未登入」當成請求錯誤處理。
-import { getSessionFromRequest, parseSessionValue } from "@/server/utils/auth.js";
-import { jsonResponse } from "@/server/utils/http.js";
-import { getOidcConfigurationStatus, isAllowedEmail } from "@/server/utils/oidc.js";
+// GET /api/session：公開回報目前 session 狀態（未登入回 authenticated: false）。
+// 已登入時附上 auth_method 與同步器 csrf_token，供前端 apiFetch 自動帶
+// X-CSRF-Token；此端點本身不依賴 OIDC 設定狀態，確保應急 session 可正常讀取。
 import { getEnv } from "@/server/env";
+import { runSessionRoute } from "@/server/utils/auth-routes.js";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
-  const env = await getEnv();
-  const secret = env?.SESSION_SECRET;
-  const oidcStatus = await getOidcConfigurationStatus(env);
-
-  if (oidcStatus.state === "error" || !secret) {
-    return jsonResponse({
-      authenticated: false,
-      user: null,
-      configurationState: "error",
-      reason: oidcStatus.state === "error" ? oidcStatus.reason : "session_secret_missing",
-    }, { status: 503 });
-  }
-  if (oidcStatus.state === "unconfigured") {
-    return jsonResponse({
-      authenticated: false,
-      user: null,
-      configurationState: "unconfigured",
-    });
-  }
-
-  const session = getSessionFromRequest(request);
-  const payload = session ? await parseSessionValue(session, secret) : null;
-  const authenticated = Boolean(payload?.email && await isAllowedEmail(env, payload.email));
-  return jsonResponse({
-    authenticated,
-    user: authenticated ? { email: payload.email } : null,
-    configurationState: "configured",
-  });
+  return runSessionRoute({ request, env: await getEnv() });
 }

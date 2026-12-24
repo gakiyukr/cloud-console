@@ -8,7 +8,8 @@ import { Chip } from "@/components/chip";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { AccountSecurityPanel } from "@/components/account-security-panel";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -133,7 +134,7 @@ export default function SettingsPage() {
 
   const loadCaptcha = useCallback(async () => {
     try {
-      const response = await fetch("/api/captcha-settings");
+      const response = await apiFetch("/api/captcha-settings");
       if (!response.ok) return;
       const payload = await readJson<{
         enabled?: boolean
@@ -167,7 +168,7 @@ export default function SettingsPage() {
     if (!form) return;
     setSavingProvider(providerId);
     try {
-      const response = await fetch("/api/captcha-settings", {
+      const response = await apiFetch("/api/captcha-settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -197,7 +198,7 @@ export default function SettingsPage() {
     if (!window.confirm(`確定移除 ${providerId} 設定？`)) return;
     setSavingProvider(providerId);
     try {
-      const response = await fetch(`/api/captcha-settings?provider=${encodeURIComponent(providerId)}`, {
+      const response = await apiFetch(`/api/captcha-settings?provider=${encodeURIComponent(providerId)}`, {
         method: "DELETE",
       });
       if (!response.ok) throw new Error(await readError(response));
@@ -214,7 +215,7 @@ export default function SettingsPage() {
     if (captchaToggling) return;
     setCaptchaToggling(true);
     try {
-      const response = await fetch("/api/share-settings", {
+      const response = await apiFetch("/api/share-settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ captchaEnabled: !captchaGlobalEnabled }),
@@ -233,8 +234,8 @@ export default function SettingsPage() {
     setDdnsLoading(true);
     try {
       const [bindingsRes, machinesRes] = await Promise.all([
-        fetch("/api/ddns/bindings"),
-        fetch("/api/machines?platform=ec2"),
+        apiFetch("/api/ddns/bindings"),
+        apiFetch("/api/machines?platform=ec2"),
       ]);
       if (bindingsRes.ok) {
         const payload = await readJson<{ bindings?: DdnsBinding[]; domains?: DdnsDomain[] }>(bindingsRes);
@@ -255,7 +256,7 @@ export default function SettingsPage() {
   async function addDdnsDomain() {
     setDdnsDomainSaving(true);
     try {
-      const response = await fetch("/api/ddns/domains", {
+      const response = await apiFetch("/api/ddns/domains", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -279,7 +280,7 @@ export default function SettingsPage() {
     if (!window.confirm(`確定移除域名「${domain.zoneName}」？其前綴綁定會一併清除（Cloudflare 記錄保留）。`)) return;
     setDdnsRemovingId(`domain-${domain.id}`);
     try {
-      const response = await fetch(`/api/ddns/domains/${domain.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/ddns/domains/${domain.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await readError(response));
       toast.success("域名已移除");
       await loadDdns();
@@ -293,7 +294,7 @@ export default function SettingsPage() {
   async function addDdnsBinding() {
     setDdnsBindingSaving(true);
     try {
-      const response = await fetch("/api/ddns/bindings", {
+      const response = await apiFetch("/api/ddns/bindings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -318,7 +319,7 @@ export default function SettingsPage() {
     if (!window.confirm(`確定移除綁定「${binding.fqdn}」？Cloudflare 記錄會保留。`)) return;
     setDdnsRemovingId(`binding-${binding.id}`);
     try {
-      const response = await fetch(`/api/ddns/bindings/${binding.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/ddns/bindings/${binding.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await readError(response));
       toast.success("綁定已移除");
       await loadDdns();
@@ -332,7 +333,7 @@ export default function SettingsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch("/api/ssh-keys");
+      const response = await apiFetch("/api/ssh-keys");
       if (!response.ok) throw new Error("載入公鑰清單失敗");
       const payload = await readJson<{ keys?: SshPublicKeyOption[] }>(response);
       setKeys(payload.keys || []);
@@ -346,7 +347,7 @@ export default function SettingsPage() {
   const loadProxies = useCallback(async () => {
     setProxyLoading(true);
     try {
-      const response = await fetch("/api/proxies");
+      const response = await apiFetch("/api/proxies");
       if (!response.ok) return;
       const payload = await readJson<{ proxies?: ProxyItem[] }>(response);
       setProxies(payload.proxies || []);
@@ -391,7 +392,7 @@ export default function SettingsPage() {
       if (Number.isNaN(portNum) || portNum < 1 || portNum > 65535) {
         throw new Error("代理端口必須介於 1 到 65535 之間");
       }
-      const response = await fetch(editingProxyId ? `/api/proxies/${editingProxyId}` : "/api/proxies", {
+      const response = await apiFetch(editingProxyId ? `/api/proxies/${editingProxyId}` : "/api/proxies", {
         method: editingProxyId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -428,7 +429,7 @@ export default function SettingsPage() {
       }
       // 編輯已存代理且密碼留空時，由伺服端取原密碼並帶入當前表單欄位測試；其餘直接用表單值
       const useStored = editingProxyId !== null && !proxyForm.password;
-      const response = await fetch(useStored ? `/api/proxies/${editingProxyId}/test` : "/api/proxies/test", {
+      const response = await apiFetch(useStored ? `/api/proxies/${editingProxyId}/test` : "/api/proxies/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -459,7 +460,7 @@ export default function SettingsPage() {
     if (!window.confirm(`確定刪除代理「${item.name}」？綁定此代理的帳號會改回直連。`)) return;
     setProxyDeleting(item.id);
     try {
-      const response = await fetch(`/api/proxies/${item.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/proxies/${item.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await readError(response));
       toast.success("代理已刪除");
       if (editingProxyId === item.id) setProxyFormOpen(false);
@@ -489,7 +490,7 @@ export default function SettingsPage() {
   async function addKey() {
     setSaving(true);
     try {
-      const response = await fetch("/api/ssh-keys", {
+      const response = await apiFetch("/api/ssh-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label: keyForm.label, publicKey: keyForm.publicKey.trim() }),
@@ -513,7 +514,7 @@ export default function SettingsPage() {
       return;
     }
     try {
-      const response = await fetch(`/api/ssh-keys/${key.id}`, { method: "DELETE" });
+      const response = await apiFetch(`/api/ssh-keys/${key.id}`, { method: "DELETE" });
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -528,8 +529,10 @@ export default function SettingsPage() {
     <div className="flex w-full flex-col gap-8">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">設定</h2>
-        <p className="text-sm text-muted">管理 SSH 公鑰、DDNS（Cloudflare）與人機驗證設定</p>
+        <p className="text-sm text-muted">管理 SSO、SSH 公鑰、DDNS（Cloudflare）與人機驗證設定</p>
       </div>
+
+      <AccountSecurityPanel />
 
       <section className="space-y-4">
         <div className="flex items-center gap-2">
@@ -1179,7 +1182,7 @@ export default function SettingsPage() {
                             setProxyTesting(true);
                             void (async () => {
                               try {
-                                const response = await fetch(`/api/proxies/${item.id}/test`, { method: "POST" });
+                                const response = await apiFetch(`/api/proxies/${item.id}/test`, { method: "POST" });
                                 const data = await readJson<ProxyTestResult>(response);
                                 setProxyTestResult(data);
                                 if (data.ok) {

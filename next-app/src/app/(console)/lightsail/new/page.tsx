@@ -8,7 +8,7 @@ import { Clipboard, Download, Loader2, RefreshCw, Zap, Trash2 } from "lucide-rea
 import { toast } from "@heroui/react/toast";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { regionLabel } from "@/lib/regions";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
@@ -102,7 +102,7 @@ export default function LightsailPage() {
   async function loadSshKeys() {
     setLoadingKeys(true);
     try {
-      const response = await fetch("/api/ssh-keys");
+      const response = await apiFetch("/api/ssh-keys");
       if (!response.ok) throw new Error("載入 SSH 公鑰失敗");
       const payload = await readJson<{ keys?: SshPublicKeyOption[] }>(response);
       const keys: SshPublicKeyOption[] = payload.keys || [];
@@ -128,7 +128,7 @@ export default function LightsailPage() {
     try {
       // 讀帳號的區域快取（建立帳號時建立）；forceRefresh 或快取為空會自動抓 live 並回填
       const url = `/api/accounts/${accountId}/regions/cache?platform=lightsail${forceRefresh ? "&refresh=1" : ""}`;
-      const response = await fetch(url);
+      const response = await apiFetch(url);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ regions?: string[]; cached?: boolean }>(response);
       setRegions(payload.regions || []);
@@ -154,8 +154,8 @@ export default function LightsailPage() {
 
     try {
       const [bpRes, bundleRes] = await Promise.all([
-        fetch(`/api/lightsail/blueprints?account_id=${accountId}&region=${region}`),
-        fetch(`/api/lightsail/bundles?account_id=${accountId}&region=${region}`),
+        apiFetch(`/api/lightsail/blueprints?account_id=${accountId}&region=${region}`),
+        apiFetch(`/api/lightsail/bundles?account_id=${accountId}&region=${region}`),
       ]);
 
       if (!bpRes.ok || !bundleRes.ok) {
@@ -185,7 +185,7 @@ export default function LightsailPage() {
   async function loadInitialOptions() {
     setLoadingInitial(true);
     try {
-      const response = await fetch("/api/accounts");
+      const response = await apiFetch("/api/accounts");
       if (!response.ok) throw new Error("載入 AWS 帳號失敗");
       const payload = await readJson<{ accounts: AwsAccountOption[] }>(response);
       const enabled = payload.accounts.filter(account => account.enabled);
@@ -250,7 +250,7 @@ export default function LightsailPage() {
     };
 
     try {
-      const response = await fetch("/api/lightsail/deploy", {
+      const response = await apiFetch("/api/lightsail/deploy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

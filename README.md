@@ -4,4 +4,4 @@
 
 ## 部署
 
-由 Cloudflare Workers Builds（git 整合）自動部署：push 到 `main` 後以 `next-app` 為根目錄構建並 `wrangler deploy`。Worker 名稱 `aws-console`，正式 D1 binding `DB`，migrations 位於 `next-app/server/db/migrations`。細節（構建命令、secrets、SSO 設定、IAM 權限、API 範圍）見 [`next-app/README.md`](./next-app/README.md)。
+由 Cloudflare Workers Builds（git 整合）自動部署：push 到 `main` 後以 `next-app` 為根目錄構建並 `wrangler deploy`。Worker 名稱 `cloud-console`，正式 D1 binding `DB`，migrations 位於 `next-app/server/db/migrations`。細節（構建命令、secrets、SSO 設定、IAM 權限、API 範圍）見 [`next-app/README.md`](./next-app/README.md)。

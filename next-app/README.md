@@ -4,11 +4,12 @@
 
 ## 功能
 
-- 以 OIDC SSO（Authorization Code + PKCE）登入，僅允許清單內的 email 進入主控台。
+- 純 SSO 登入（authentik OIDC，Authorization Code + PKCE）：單人擁有者 `owner_email` + `owner_sub` 雙鎖；OIDC 故障時可由伺服器／本機 CLI 產生一次性應急登入連結。
 - 管理 D1 清單內 EC2 執行個體的即時狀態，並執行開機、關機、重啟、終止，
   以及「更換公網 IP」（stop → start）。
 - 以「分享連結」對外發布免登入的公開網頁，讓訪客對綁定機器一鍵更換公網 IP；
-  可一頁綁一機或多機，冷卻時間由連結自訂（0 表示不限），並可設定**每日更換
+  可一頁綁一機或多機（EC2、Lightsail 與 OCI 執行個體，OCI 為重新指派臨時公網
+  IP，保留公網 IP 會被拒絕），冷卻時間由連結自訂（0 表示不限），並可設定**每日更換
   次數上限**（跨綁定機器合計，0 表示不限；台灣時間為一日邊界），訪客頁會
   顯示今日已用次數、額度滿時按鈕停用。
 - 分享頁可自後台開啟人機驗證，支援多渠道備援：[Cap](https://trycap.dev/)
@@ -27,7 +28,8 @@
   RebootInstance／DeleteInstance）；Lightsail 更換公網 IP 走動態 IP stop→start
   或 Static IP 釋放重配，會短暫中斷服務。Lightsail 機器總覽另提供一鍵開全部
   防火牆（以單一 all 規則、來源 0.0.0.0/0 取代現有公網入站規則，已啟用 IPv6
-  時同時開放 ::/0）。
+  時同時開放 ::/0）與細部規則管理（檢視／新增／編輯／刪除埠規則，支援
+  IPv4／IPv6 CIDR、TCP／UDP／ICMP／ICMPv6／全部協定與 CIDR 別名保留）。
 - AWS EC2 防火牆（`/security-groups`）：依帳號、Region、VPC 管理 Security Groups，
   支援群組建立／刪除與入站／出站規則 CRUD（IPv4／IPv6 CIDR、Managed Prefix List、
   Security Group 參照）；可檢視並替換既有 ENI 的群組集合。
@@ -96,7 +98,7 @@ next-app/
 ├── src/components/      # AppShell、MachineTable、ConfirmDialog、Chip、NoSsr、
 │                        #   ui/（Radix 化 select/switch/checkbox/input/label/textarea）
 ├── server/db/migrations # D1 migrations（wrangler.jsonc 引用）
-├── wrangler.jsonc       # Worker 設定（正式名稱 aws-console、D1 binding）
+├── wrangler.jsonc       # Worker 設定（正式名稱 cloud-console、D1 binding）
 └── open-next.config.ts  # OpenNext Cloudflare 設定
 ```
 
@@ -108,8 +110,14 @@ next-app/
   - **務必先刪除 `.open-next`**：Workers Builds 會還原上次的建置快取，在殘留產物上增量打包會產出執行時 Server Components 500 的壞 bundle。
 - 部署命令：`npx wrangler deploy`
 
-部署目標（Worker 名稱 `aws-console`、正式 D1、service binding）定義在 `wrangler.jsonc`；`keep_vars` 會保留 Dashboard 上設定的非機密 vars，Worker secrets 由 Cloudflare 獨立保存、不會被同名部署刪除。正式資料原樣沿用。
+部署目標（Worker 名稱 `cloud-console`、正式 D1、service binding）定義在 `wrangler.jsonc`；`keep_vars` 會保留 Dashboard 上設定的非機密 vars，Worker secrets 由 Cloudflare 獨立保存、不會被同名部署刪除。正式資料原樣沿用。
 
+**含 schema 變更的部署順序**：先備份 D1（`pnpm exec wrangler d1 export DB --remote --output backup-YYYYMMDD.sql`）→ `wrangler d1 migrations apply DB --remote` → 再部署 Worker。回滾時 Worker 可用 `wrangler rollback` 回到上一版；本次 migration 只新增欄位／資料表，舊版 Worker 可繼續運作，無須降級 schema。
+
+
+> **命名說明**：Worker、套件、Cookie（`cloud_console_session`／`cloud_console_csrf`）與可見品牌皆為 `cloud-console`。D1 實體名稱與既有密文的 AES-GCM AAD 前綴仍保留歷史名 `aws-console`：D1 不支援重新命名，AAD 若變更會讓既有 AWS／OCI 憑證、OIDC secret、DDNS token 等密文全部無法解密。
+
+> **Worker 改名注意**：Worker 改名後 Cloudflare secrets 不會自動沿用。部署到 `cloud-console` 前，請確認新 Worker 已設定與舊 Worker 相同值的 `CREDENTIAL_ENCRYPTION_KEY`（否則 D1 密文解不開）；舊 Worker 可保留作為回滾。
 套用 D1 migrations（僅在 schema 變更時需要）：
 
 ```bash
@@ -129,7 +137,7 @@ pnpm dev            # http://127.0.0.1:3000
 pnpm preview        # opennextjs-cloudflare build + preview（本機 workerd）
 ```
 
-本機測試登入可用 `/api/dev-session`（僅 dev 環境存在，生產一律 404）。
+本機測試登入可用 CLI 的 `--local` 模式產生應急連結（見「CLI 應急登入」），或直接在 `.dev.vars` 設定 OIDC 並走真實 SSO；`/api/dev-session` 後門已移除。
 
 ## 驗證
 
@@ -140,74 +148,93 @@ pnpm build
 pnpm exec opennextjs-cloudflare build
 ```
 
-## SSO 登入設定
+## 純 SSO（authentik OIDC）與 CLI 應急登入
 
-登入採標準 OIDC Authorization Code + PKCE（`oauth4webapi`），IdP 可為 Cloudflare Access（SaaS app 模式，非邊緣代理）、Google、GitLab 等任何支援 discovery 的 OIDC 提供者。登入成功者僅限綁定 email。
+登入只接受 OIDC Authorization Code + PKCE（S256），IdP 為 authentik；網頁不提供帳密表單、註冊或應急登入入口。帳號採單人擁有者雙鎖：`owner_email` + `owner_sub`，首次 SSO 登入成功時以 TOFU 自動鎖定 `sub`。
 
-### 首次執行（OOBE 初始設定）
+### 流程概覽
 
-若 D1 與必要 Worker 設定正常，且目前沒有可用的 D1／環境變數 OIDC 設定，開啟受保護頁面會自動轉到 `/setup` 初始設定精靈。缺少或過短 `SETUP_TOKEN` 時，`/setup` 會在伺服端轉到 `/503?reason=setup_token_missing`。
+- `GET /api/auth/oidc/start`：瀏覽器直接開啟，一律 302 到 IdP。**不檢查本地 session**，每次重新產生 state/nonce/PKCE（方案 B），讓 authentik 切換帳號後點卡片立即同步；不帶 `prompt`。`?next=` 僅接受同源相對路徑，經 `sanitizeNext` 消毒並拒絕啟動／回呼／應急路由。
+- `GET /api/auth/callback`：驗證瀏覽器綁定 Cookie（`oidc_bind`，值為 state 的 SHA-256，`Path=/api/auth/callback`、`Max-Age=600`）→ 以 `DELETE ... RETURNING` 原子單次消費 D1 `oidc_auth_states` → 交換授權碼並以 JWKS 驗 ID token（iss/aud/exp/nonce）→ 嚴格要求 `email_verified === true` → `owner_email` + `owner_sub` 雙鎖 → 撤銷請求帶的舊 session、簽發全新 session token 與 CSRF token。
+- 任何失敗一律 `302 /login?login_error=<固定碼>`（`access_denied`、`login_required`、`owner_mismatch`、`email_unverified`、`sso_disabled`、`oidc_failed`、`configuration`），不導回啟動端點。直接造訪 `/?login_error=...` 會由 `next.config.ts` 的 redirect 轉到同一個登入頁。
+- `GET /api/auth/login` 為舊入口的相容別名（轉呼同一 handler）；`GET /api/session` 回傳 `auth_method`（`sso` / `emergency`）與同步器 `csrf_token`。
+- 所有受保護 `/api/*` 的狀態變更請求（非 GET/HEAD/OPTIONS）需帶 `X-CSRF-Token`（前端 `apiFetch` 自動注入）並檢查 Origin；session Cookie 維持 `SameSite=Lax`（`Strict` 會讓 callback 後 `/` 的第一跳 SSR 讀不到 session），CSRF 由同步器 token 擋下。
+- Session 存 D1 `auth_sessions`（DB 只存 SHA-256），SSO 24 小時、應急 2 小時；`last_seen_at` 每 10 分鐘最多更新一次，過期列只在寫入路徑順手清理。
 
-1. 先設定 Worker 的 `SETUP_TOKEN` secret，再於頁面輸入相同的 **Setup Token**、綁定 email（完成驗證後僅此 email 能登入）與 IdP 資訊（Discovery URL，或三個明確端點）、Client ID／Secret。
-2. 「測試連線」會先驗證 Setup Token，再解析 IdP metadata 驗證設定。
-3. 「開始 SSO 驗證」會先把表單設定暫存至 D1，其中只有 Client Secret 以獨立 AAD 加密；OIDC 端點、Client ID 與綁定 email 以一般欄位儲存。之後導向 IdP 完成一次真實登入；**回頭的 email 與綁定 email 一致**時才提升為正式設定，並直接登入主控台。
+### 帳戶安全設定（登入後）
 
-瀏覽器的 `oidc_state` Cookie 只保存隨機 pending ID、state、nonce 與 PKCE verifier，不保存 Client Secret 或其他 OIDC 設定。pending 設定中的 Client Secret 使用獨立 AES-GCM AAD 加密，10 分鐘後失效。
+「設定 → 帳戶安全」提供目前登入方式徽章（`SSO (email)` / `CLI 應急登入`）、所有者信箱、`owner_sub` 鎖定狀態（只顯示前 8 碼）與「清除鎖定」。OIDC 設定卡包含啟用開關、`owner_email`、Issuer（可貼完整 discovery URL，尾斜線自動正規化）、Client ID、Client Secret（寫入專用，已保存時留空沿用，API 只回 `clientSecretSet`）、Redirect URL、Scopes、Username claim。
 
-從受保護頁面啟動 OOBE 的條件是：`DB` binding、D1 migration、`SESSION_SECRET`、`CREDENTIAL_ENCRYPTION_KEY` 與 `SETUP_TOKEN` 均正常，且 D1 沒有 `sso_config` 設定、也沒有完整的 `OIDC_*` 環境變數設定。基礎設施或解密失敗時，受保護頁面會轉到 `/503` 診斷頁。`/setup` 頁面本身只檢查 Worker `SETUP_TOKEN` 是否存在且至少 32 bytes，因此直接開啟時可能仍會顯示表單。若頁面開啟後 Worker token 被移除或設短，setup API 會回應 503 JSON；若請求缺少或填錯 Setup Token，API 會回應 403，表單會顯示錯誤並留在 `/setup`。
+「測試連線」與「保存 SSO 設定」會在啟用時先做 discovery + JWKS + client 認證三段預檢（相容 `client_secret_basic` / `client_secret_post`），失敗不寫入；關閉 SSO 時允許略過預檢存草稿，避免應急修復時被鎖死。`owner_email` 或 Issuer（正規化後）變更會自動清除 `owner_sub`，並同步 `allowed_email` 供舊版 Worker 回滾相容。設定優先序：D1 `sso_config`（含啟用開關）> Worker 環境變數 `OIDC_*`；認證關鍵路徑一律直接讀 D1，不經 60 秒 isolate 快取。
 
-設定完成後，正常流程會直接登入主控台；`/setup` 本身不會自動封鎖。保留有效 `SETUP_TOKEN` 時，直接開啟 `/setup` 仍可能看到表單，但提交 API 會因已有設定而回應 `409`；刪除 `SETUP_TOKEN` 後則會轉到 `/503`。若要重新設定，先停用或移除完整的 `OIDC_*` 環境變數，再清除正式與 pending 設定：
+### authentik 對齊值
+
+以 App Slug `cloud-console`、對外網址 `https://cloud-console.gakiyukr.workers.dev` 為例：
+
+| 設定 | 值 |
+|---|---|
+| Application Launch URL（`meta_launch_url`） | 集中過渡頁：`https://auth.nekomusume.uk/sso-launch/?app=cloud-console`（`launch.js` 白名單指向 `https://cloud-console.gakiyukr.workers.dev/api/auth/oidc/start`）；直連備選：`https://cloud-console.gakiyukr.workers.dev/api/auth/oidc/start` |
+| Provider Redirect URI | `https://cloud-console.gakiyukr.workers.dev/api/auth/callback`（無尾斜線） |
+| Authorization flow | `default-provider-authorization-implicit-consent` |
+| `sub_mode` | `hashed_user_id` |
+| Scopes | `openid profile email`（至少 `openid`；`email_verified` 須為 true） |
+| Issuer | `https://auth.nekomusume.uk/application/o/cloud-console/` |
+
+### CLI 應急登入（OIDC 故障時）
+
+僅限本機終端執行，**不開任何 HTTP 端點產生應急連結**；Web 端只有消耗頁面 `/emergency`，且需手動按鈕確認才 POST。
+
+```bash
+# 在 next-app 目錄；預設寫正式 D1（--remote），加 --local 寫本機 D1
+pnpm admin emergency-login --ttl 10m --base-url https://cloud-console.gakiyukr.workers.dev
+# 輸出：https://cloud-console.gakiyukr.workers.dev/emergency#<256-bit token>
+
+pnpm admin emergency-revoke   # 撤銷所有未使用 token 與所有 emergency session
+pnpm admin reset-sub          # 清除 owner_sub 鎖定
+```
+
+- token 為 256-bit 隨機、DB 只存 SHA-256；單次使用以 `UPDATE ... WHERE used_at IS NULL ... RETURNING` 原子搶佔，併發只有一個成功；預設 10 分鐘、上限 60 分鐘。
+- 連結的 token 放在 URL fragment（`#`），不會送到伺服器或 Cloudflare 存取日誌；`/emergency` 讀取後立即清除網址列 hash，並需手動確認（防預覽爬蟲誤觸）。
+- 應急 session 標記 `auth_method = "emergency"`、2 小時有效，**不修改 owner_sub**；即使 OIDC 設定毀損、SSO 停用或 authentik 完全連不上仍可登入修復。
+- `scripts/admin.mjs` 以參數陣列呼叫 `node + wrangler`（不用 shell），SQL 值經 hex/UUID/整數/白名單驗證，暫存 SQL 檔權限 600 並於 finally 刪除；明文 token 只輸出到終端。
+
+### 舊 OOBE
+
+`/setup` 僅在資料庫完全沒有 `sso_config` 時可用（需 `SETUP_TOKEN`，至少 32 bytes）；已有設定時 API 回 409。日常修改一律走登入後的「設定 → 帳戶安全」。若需重新初始化，先備份並清除設定：
 
 ```bash
 pnpm exec wrangler d1 execute DB --remote --command "DELETE FROM sso_config; DELETE FROM pending_sso_setup"
 ```
-
-此外部 SQL 變更不會主動清除 Worker isolate 內最多約 60 秒的 OIDC 狀態快取；等待快取過期後才能再次啟動 OOBE。期間請保留有效的 `SETUP_TOKEN`。
-
-### 以環境變數設定（替代管道）
-
-不改用 OOBE 時，也可完全以環境變數提供設定（D1 內的 OOBE 設定優先於環境變數）。以 Cloudflare Access 為 IdP 的設定步驟：
-
-1. Zero Trust → Access → Applications → Add → SaaS，自訂應用程式名稱（如 `aws-console`）。
-2. 填入 redirect URI：`https://<domain>/api/auth/callback`。
-3. Scopes 勾選 `openid`、`email`、`profile`，建立後取得 client ID 與 client secret。
-4. 建立 Access policy，僅允許自己的 email。
-5. 將頁面上的 OIDC 端點與憑證填入 Worker 的環境變數：`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_ALLOWED_EMAILS` 與 `OIDC_CLIENT_SECRET` 必填；`OIDC_CLIENT_SECRET` 應設為 secret，其餘設為 vars。`.dev.vars.example` 只提供共用的本機測試密鑰，使用此模式時需另加這些 OIDC 變數。
-
-若 IdP 未提供 discovery，改以 `OIDC_AUTHORIZATION_URL`、`OIDC_TOKEN_URL`、`OIDC_JWKS_URL` 明確指定端點即可，登入流程不變。
-
 ## Secrets 與環境變數
 
 正式環境的 secrets 依設定模式而異：
 
-OOBE 模式需要：
+正式環境至少需要：
 
 ```bash
-pnpm exec wrangler secret put SESSION_SECRET
 pnpm exec wrangler secret put CREDENTIAL_ENCRYPTION_KEY
-pnpm exec wrangler secret put SETUP_TOKEN
+# 僅首次以 OOBE 初始化（完全沒有 sso_config）時才需要：
+# pnpm exec wrangler secret put SETUP_TOKEN
 ```
 
 人機驗證（Cap）的簽章密鑰已改為設定後臺配置（加密存 D1）；環境變量 `CAP_SECRET`、
 `CAP_ENDPOINT`、`CAP_SITE_KEY` 僅作為遷移期 fallback（後臺未配置時使用），非必填。
 
-以 `OIDC_*` 環境變數替代 OOBE 時，需要將 `SETUP_TOKEN` 換成 `OIDC_CLIENT_SECRET`：
+若不使用 D1 設定、改用 `OIDC_*` 環境變數作為備援，另需：
 
 ```bash
-pnpm exec wrangler secret put SESSION_SECRET
-pnpm exec wrangler secret put CREDENTIAL_ENCRYPTION_KEY
 pnpm exec wrangler secret put OIDC_CLIENT_SECRET
 ```
 
-- `SESSION_SECRET`：簽署登入 session（HMAC-SHA256），輪替後所有既有 session 失效。
+- `SESSION_SECRET`（選填）：舊版 HMAC session 的簽章密鑰；新版已改為 D1 隨機 session token，不再需要，保留僅為回滾相容。
 - `CREDENTIAL_ENCRYPTION_KEY`：32 位元組 Base64 AES 主金鑰。遺失或更換後，既有 AWS 憑證無法解密。
-- `SETUP_TOKEN`：OOBE 模式授權測試連線與啟動 SSO，長度至少 32 bytes；不寫入 D1、設定 Cookie 或 API 回應。設定完成後可刪除，但直接開啟 `/setup` 會轉到 `/503`，不影響既有登入流程。
+- `SETUP_TOKEN`（選填）：僅在完全沒有 `sso_config` 的 OOBE 初始化時使用，長度至少 32 bytes；不寫入 D1、Cookie 或 API 回應。正式環境已有設定時可移除。
 - `CAP_SECRET`／`CAP_ENDPOINT`／`CAP_SITE_KEY`（選填）：人機驗證（Cap）的遷移期
   fallback。後臺（設定頁）已配置時以 D1 加密值優先；僅後臺與環境變量皆無配置時，
   管理介面的開關無法啟用。
 - `OIDC_CLIENT_SECRET`：使用 `OIDC_*` 環境變數模式的 IdP 憑證；它必須設定為 Worker secret，不得寫入 D1 或版本庫。
 
-OOBE 流程會把 Client Secret 以獨立 AAD 加密存入 D1；環境變數模式則直接從 Worker environment 讀取 `OIDC_CLIENT_SECRET`。`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_ALLOWED_EMAILS` 等非機密設定以 Dashboard 的環境變數（vars）保存即可。可用下列命令產生 `SESSION_SECRET`、`CREDENTIAL_ENCRYPTION_KEY` 或 `SETUP_TOKEN` 所需的隨機值：
+帳戶安全頁保存的設定會把 Client Secret 以獨立 AAD 加密存入 D1（D1 設定優先）；只有完全沒有 D1 設定時才退回 Worker environment 的 `OIDC_CLIENT_SECRET`。`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_OWNER_EMAIL` 等非機密設定以 Dashboard 的環境變數（vars）保存即可。`CREDENTIAL_ENCRYPTION_KEY` 或 `SETUP_TOKEN` 可用下列命令產生隨機值：
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
@@ -300,7 +327,9 @@ AWS Security Group 管理另需下列 EC2 權限：
 ```
 
 Lightsail 的一鍵開通另需 `lightsail:SetIpAddressType` 與 `lightsail:GetInstance`；
-一鍵開防火牆另需 `lightsail:PutInstancePublicPorts`（與前述 `lightsail:GetInstance`）；
+防火牆（一鍵全開與規則管理）另需 `lightsail:PutInstancePublicPorts`、
+`lightsail:GetInstancePortStates`、`lightsail:OpenInstancePublicPorts`、
+`lightsail:CloseInstancePublicPorts`（與前述 `lightsail:GetInstance`）；
 更換 IP 另需 `lightsail:StopInstance`、`lightsail:StartInstance`、
 `lightsail:GetStaticIp`、`lightsail:DetachStaticIp`、`lightsail:ReleaseStaticIp`、
 `lightsail:AllocateStaticIp`、`lightsail:AttachStaticIp`。
@@ -366,11 +395,13 @@ Allow group <group> to inspect subscriptions in tenancy
 
 ## API 範圍
 
-- `/api/auth/login`：SSO 登入入口，302 導向 IdP 授權端點。
-- `/api/auth/callback`：IdP 回調，驗證後簽發 session。
-- `/api/session`：查詢目前登入狀態。
-- `/api/logout`：清除 session。
-- `/api/setup/*`：OOBE 初始設定的測試連線與驗證啟動。
+- `/api/auth/oidc/start`：純 SSO 啟動入口（302 到 IdP，方案 B）；`/api/auth/login` 為相容別名。
+- `/api/auth/callback`：IdP 回調；失敗一律 302 `/login?login_error=<固定碼>`。
+- `/api/auth/emergency`：CLI 應急 token 消耗（需同源 Origin + JSON；不依賴 OIDC 設定）。
+- `/api/session`：查詢登入狀態、`auth_method` 與同步器 `csrf_token`。
+- `/api/logout`：撤銷目前 D1 session（需 CSRF）。
+- `/api/settings/oidc`、`/api/settings/oidc/test`、`/api/settings/owner-sub/reset`：帳戶安全的 SSO 設定、預檢與清除 `owner_sub`。
+- `/api/setup/*`：OOBE 初始設定（僅完全沒有 `sso_config` 時可用）。
 - `/api/machines`：EC2 管理清單與即時狀態；`DELETE /:id` 僅移除清單記錄。
   `GET` 支援 `?platform=ec2|lightsail` 篩選（省略回傳全部，分享管理頁用）；
   `POST` 以 body 的 `platform` 決定平台（Lightsail 的 identifier 是執行個體
@@ -394,6 +425,12 @@ Allow group <group> to inspect subscriptions in tenancy
   送出單一 `protocol: "all"` 規則（埠 0–65535、來源 `0.0.0.0/0`；已啟用 IPv6 時
   一併帶 `::/0`）取代現有規則。該 API 會關閉未列入請求的埠，操作等於全面開放
   公網入站；結果寫入操作日誌（`open-firewall`）。
+- `/api/machines/:id/firewall/rules`：Lightsail 防火牆規則管理（僅 Lightsail 平台）。
+  `GET` 以 `GetInstancePortStates` 列出開啟規則（含穩定 `key`）；`POST` 以
+  `OpenInstancePublicPorts` 新增；`PATCH` 以 `{ key, ...rule }` 讀取全部規則後
+  用 `PutInstancePublicPorts` 替換單條並保留其他規則（含 `lightsail-connect` 別名）；
+  `DELETE` 以 `{ key }` 透過 `CloseInstancePublicPorts` 刪除。規則已被背景變更時
+  回 409；變更寫入操作日誌（`update-firewall`）。
 - `/api/accounts`：AWS 帳號與加密憑證管理；`/:id/test` 可驗證憑證，`/:id/regions/enable` 可開通區域。
   建立帳號時自動快取該帳號的可用區域；`/:id/regions/cache` 提供快取讀取
   （`?platform=`＋`backfill=0` 唯讀模式）與手動重新整理（POST）。開機器的
@@ -406,13 +443,17 @@ Allow group <group> to inspect subscriptions in tenancy
   （`instances`，供加入既有機器）與部署流程。
 - `/api/share-links`：分享連結（對外一鍵換 IP 公開頁）管理；建立時由伺服端
   產生 token（明文儲存，URL 即憑證），`/:id` 支援 PATCH（名稱／冷卻／每日上限
-  ／啟停用）與 DELETE。列表附每連結的 `dailyLimit` 與 `dailyUsed`。
+  ／啟停用／`machineIds`／`ociTargets`）與 DELETE。列表附每連結的 `dailyLimit`
+  與 `dailyUsed`，以及 `machines`、`ociTargets` 綁定清單。OCI 目標以
+  `{ accountId, region, instanceId, displayName? }` 表示（需為啟用中的 OCI 帳號）。
 - `/api/share/:token/*`：**公開端點（無須登入，token 即憑證）**——`machines`
-  回傳綁定機器的即時狀態與公網 IP（含 `captchaEnabled`）；`rotate` 以 SSE 串流
-  觸發換 IP（stop → start），並輪詢回報新公網 IP。冷卻按「連結×機器」以條件式
-  UPDATE 原子搶鎖強制（429，憑證不消費）；每日配額以 UPSERT＋條件
-  RETURNING 原子搶額（429，預檢不通過時完全不消耗）。token 無效或連結停用
-  一律 404，不洩漏存在性。人機驗證啟用時，`rotate` 需攜帶 `captchaToken` 與 `captchaProvider`
+  回傳綁定機器的即時狀態與公網 IP（含 `captchaEnabled`；AWS 項目 `key: aws:<id>`、
+  OCI 項目 `key: oci:<targetId>`）；`rotate` 以 SSE 串流觸發換 IP（AWS 為 stop → start
+  或 Lightsail 靜態 IP 重配；OCI 為重新指派臨時公網 IP），並輪詢回報新公網 IP。
+  冷卻按「連結×機器」或「連結×OCI 目標」以條件式 UPDATE 原子搶鎖強制（429，
+  憑證不消費）；每日配額以 UPSERT＋條件 RETURNING 原子搶額（429，預檢不通過時
+  完全不消耗）。token 無效或連結停用一律 404，不洩漏存在性。人機驗證啟用時，
+  `rotate` 需攜帶 `captchaToken` 與 `captchaProvider`
   （cap／turnstile／hcaptcha），由伺服端 siteverify 驗證。
 - `/api/share/cap/*`：**公開端點（相容保留）**——本地 Cap PoW 流程的
   `challenge`／`redeem`。多渠道 siteverify 模式下 rotate 走 `/api/captcha-settings`
@@ -542,7 +583,12 @@ migrations 位於 `server/db/migrations`，由 `wrangler.jsonc` 的 `migrations_
   display_name、lifecycle_state、shape、availability_domain、time_created、
   public_ip、ipv6_address、cached_at）；同步時逐區替換。
 - `0023_oci_plan_type.sql`：OCI 帳號套餐識別欄位（`plan_type`，由「偵測套餐」寫入）。
+- `0024_share_link_oci_targets.sql`：分享連結的 OCI 執行個體綁定表
+  （`share_link_oci_targets`：share_link_id、oci_account_id、region、instance_id、
+  display_name、last_triggered_at；UNIQUE(share_link_id, oci_account_id, region,
+  instance_id)）。
 
+- `0025_pure_sso_and_emergency.sql`：純 SSO 與 CLI 應急登入——`sso_config` 加 `enabled`／`owner_sub`／`owner_email`／`scopes`／`username_claim`／`redirect_url`（既有 `allowed_email` 回填 `owner_email`），新增 `auth_sessions`（伺服器端 session、CSRF、auth_method）、`oidc_auth_states`（state 單次消費）、`emergency_login_tokens`（只存 SHA-256、used_at/used_ip）與 `auth_audit_log`。
 ## 已知建置注意事項
 
 - **受保護頁面一律動態渲染**：`(console)/layout.tsx` 使用 `export const dynamic = "force-dynamic"`。CI（Linux）建置會把頁面靜態預渲染，請求時守衛在預渲染殼上觸發動態 API 會丟 `DYNAMIC_SERVER_USAGE` 導致 500。

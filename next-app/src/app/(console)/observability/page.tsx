@@ -10,7 +10,7 @@ import { Input } from "@heroui/react/input";
 import { Chip } from "@/components/chip";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
@@ -160,7 +160,7 @@ export default function ObservabilityPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -177,7 +177,7 @@ export default function ObservabilityPage() {
       return "";
     }
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
       if (!response.ok) {
         setSubscribedRegions([]);
         return fallbackRegion;
@@ -199,7 +199,7 @@ export default function ObservabilityPage() {
     try {
       const query = new URLSearchParams({ instance_id: targetInstanceId });
       if (targetRegion) query.set("region", targetRegion);
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/vnics?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/vnics?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ items: VnicOption[], region: string }>(response);
       setVnics(payload.items);
@@ -212,7 +212,7 @@ export default function ObservabilityPage() {
   const loadInstances = useCallback(async (targetAccountId: string) => {
     if (!targetAccountId) return;
     try {
-      const response = await fetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}`);
+      const response = await apiFetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ instances: InstanceOption[], region: string }>(response);
       setInstances(payload.instances);
@@ -280,7 +280,7 @@ export default function ObservabilityPage() {
         interval: trafficInterval,
       });
       if (instanceRegion) query.set("region", instanceRegion);
-      const response = await fetch(`/api/oci-accounts/${accountId}/traffic?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/traffic?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ points: TrafficPoints }>(response);
       setTraffic(payload.points);
@@ -301,7 +301,7 @@ export default function ObservabilityPage() {
       });
       if (vnicId) query.set("vnic_id", vnicId);
       if (instanceRegion) query.set("region", instanceRegion);
-      const response = await fetch(`/api/oci-accounts/${accountId}/traffic/summary?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/traffic/summary?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ inbound: number, outbound: number, warnings?: string[] }>(response);
       setMonthly(payload);
@@ -326,7 +326,7 @@ export default function ObservabilityPage() {
         query_type: "COST",
         report_type: costReportType,
       });
-      const response = await fetch(`/api/oci-accounts/${accountId}/cost?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/cost?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ items: CostItem[], totalCost: number, currency: string, total: number }>(response);
       setCost(payload);
@@ -345,7 +345,7 @@ export default function ObservabilityPage() {
       const service = targetService ?? limitService;
       if (service) query.set("service", service);
       if (limitsRegion) query.set("region", limitsRegion);
-      const response = await fetch(`/api/oci-accounts/${accountId}/limits?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/limits?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ rows: LimitRow[], services: string[], warnings: string[] }>(response);
       setLimits(payload);

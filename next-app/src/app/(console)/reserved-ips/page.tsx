@@ -17,7 +17,7 @@ import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { truncateOcid } from "@/lib/ocid";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
@@ -92,7 +92,7 @@ export default function ReservedIpsPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -109,7 +109,7 @@ export default function ReservedIpsPage() {
       return [];
     }
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
       if (!response.ok) {
         setSubscribedRegions([]);
         return [];
@@ -132,7 +132,7 @@ export default function ReservedIpsPage() {
       return [];
     }
     try {
-      const response = await fetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}`);
+      const response = await apiFetch(`/api/instances?account_id=${encodeURIComponent(targetAccountId)}`);
       if (!response.ok) {
         setInstances([]);
         return [];
@@ -153,7 +153,7 @@ export default function ReservedIpsPage() {
     try {
       const query = new URLSearchParams({ instance_id: instanceIdValue });
       if (targetRegion) query.set("region", targetRegion);
-      const response = await fetch(`/api/oci-accounts/${accountId}/vnics?${query.toString()}`);
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/vnics?${query.toString()}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ items: VnicOption[] }>(response);
       const privateIpId = payload.items[0]?.privateIpId || "";
@@ -177,7 +177,7 @@ export default function ReservedIpsPage() {
       const activeFilter = filterRegion ?? regionFilterRef.current;
       if (activeFilter) query.set("region", activeFilter);
       const qs = query.toString();
-      const response = await fetch(`/api/reserved-ips${qs ? `?${qs}` : ""}`);
+      const response = await apiFetch(`/api/reserved-ips${qs ? `?${qs}` : ""}`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ reservedIps: ReservedIpRow[], region: string, warnings?: string[] }>(response);
       setIps(payload.reservedIps);
@@ -258,7 +258,7 @@ export default function ReservedIpsPage() {
   async function handleCreate() {
     setCreating(true);
     try {
-      const response = await fetch("/api/reserved-ips", {
+      const response = await apiFetch("/api/reserved-ips", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -289,7 +289,7 @@ export default function ReservedIpsPage() {
     }
     setAttaching(true);
     try {
-      const response = await fetch(`/api/reserved-ips/${encodeURIComponent(attachTarget.id)}`, {
+      const response = await apiFetch(`/api/reserved-ips/${encodeURIComponent(attachTarget.id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -313,7 +313,7 @@ export default function ReservedIpsPage() {
   // 解綁保留 IP
   async function handleDetach(row: ReservedIpRow) {
     try {
-      const response = await fetch(`/api/reserved-ips/${encodeURIComponent(row.id)}`, {
+      const response = await apiFetch(`/api/reserved-ips/${encodeURIComponent(row.id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -337,7 +337,7 @@ export default function ReservedIpsPage() {
     try {
       const query = new URLSearchParams({ account_id: accountId });
       if (deleteTarget.region) query.set("region", deleteTarget.region);
-      const response = await fetch(`/api/reserved-ips/${encodeURIComponent(deleteTarget.id)}?${query.toString()}`, {
+      const response = await apiFetch(`/api/reserved-ips/${encodeURIComponent(deleteTarget.id)}?${query.toString()}`, {
         method: "DELETE",
       });
       if (!response.ok) throw new Error(await readError(response));

@@ -11,7 +11,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { DeployModeTabs } from "../deploy-tabs";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { regionLabel } from "@/lib/regions";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
@@ -132,7 +132,7 @@ export default function WavelengthPage() {
   async function loadSshKeys() {
     setLoadingKeys(true);
     try {
-      const response = await fetch("/api/ssh-keys");
+      const response = await apiFetch("/api/ssh-keys");
       if (!response.ok) throw new Error("載入 SSH 公鑰失敗");
       const payload = await readJson<{ keys?: SshPublicKeyOption[] }>(response);
       const keys: SshPublicKeyOption[] = payload.keys || [];
@@ -154,7 +154,7 @@ export default function WavelengthPage() {
     updateForm({ region: "", zone: "", vpcId: "", instanceType: "", existingInstanceId: "" });
     if (!accountId) return;
     try {
-      const response = await fetch(`/api/wavelength/regions?account_id=${accountId}`);
+      const response = await apiFetch(`/api/wavelength/regions?account_id=${accountId}`);
       if (!response.ok) throw new Error("載入 Wavelength Region 失敗");
       const payload = await readJson<{ regions?: string[] }>(response);
       setRegions(payload.regions || []);
@@ -167,8 +167,8 @@ export default function WavelengthPage() {
     setLoadingInitial(true);
     try {
       const [accountResponse, osResponse] = await Promise.all([
-        fetch("/api/accounts"),
-        fetch("/api/wavelength/os-options"),
+        apiFetch("/api/accounts"),
+        apiFetch("/api/wavelength/os-options"),
       ]);
       if (!accountResponse.ok) throw new Error("載入 AWS 帳號失敗");
       const accountPayload = await readJson<{ accounts: AwsAccountOption[] }>(accountResponse);
@@ -189,7 +189,7 @@ export default function WavelengthPage() {
         updateForm({ accountId: firstAccount?.id ?? null });
       }
       if (activeAccount) {
-        const regionResponse = await fetch(`/api/wavelength/regions?account_id=${activeAccount.id}`);
+        const regionResponse = await apiFetch(`/api/wavelength/regions?account_id=${activeAccount.id}`);
         if (!regionResponse.ok) {
           throw new Error("載入 Wavelength Region 失敗");
         }
@@ -231,8 +231,8 @@ export default function WavelengthPage() {
     setLoadingRegion(true);
     try {
       const [zoneResponse, vpcResponse] = await Promise.all([
-        fetch(`/api/wavelength/zones?account_id=${form.accountId}&region=${encodeURIComponent(region)}`),
-        fetch(`/api/wavelength/vpcs?account_id=${form.accountId}&region=${encodeURIComponent(region)}`),
+        apiFetch(`/api/wavelength/zones?account_id=${form.accountId}&region=${encodeURIComponent(region)}`),
+        apiFetch(`/api/wavelength/vpcs?account_id=${form.accountId}&region=${encodeURIComponent(region)}`),
       ]);
       if (!zoneResponse.ok || !vpcResponse.ok) throw new Error("載入 Zone 或 VPC 失敗");
       const zonePayload = await readJson<{ zones?: string[] }>(zoneResponse);
@@ -253,7 +253,7 @@ export default function WavelengthPage() {
 
     setLoadingTypes(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/wavelength/instance-types?account_id=${form.accountId}&region=${encodeURIComponent(form.region)}&zone=${encodeURIComponent(zone)}`,
       );
       if (!response.ok) throw new Error("載入執行個體類型失敗");
@@ -290,7 +290,7 @@ export default function WavelengthPage() {
 
     setLoadingInstances(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/wavelength/instances?account_id=${form.accountId}&region=${encodeURIComponent(form.region)}&zone=${encodeURIComponent(zone)}&vpc_id=${encodeURIComponent(vpcId)}`,
       );
       if (!response.ok) throw new Error("載入既有 Wavelength 執行個體失敗");
@@ -325,7 +325,7 @@ export default function WavelengthPage() {
     setResult(null);
     appendProgress(`POST ${endpoint}`);
     try {
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -352,7 +352,7 @@ export default function WavelengthPage() {
     setResult(null);
     appendProgress(`POST ${endpoint}`);
     try {
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

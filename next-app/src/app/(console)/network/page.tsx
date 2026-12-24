@@ -12,7 +12,7 @@ import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -156,7 +156,7 @@ export default function NetworkPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -173,7 +173,7 @@ export default function NetworkPage() {
       return [];
     }
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/regions`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/regions`);
       if (!response.ok) {
         setSubscribedRegions([]);
         return [];
@@ -197,9 +197,9 @@ export default function NetworkPage() {
       const query = new URLSearchParams({ account_id: targetAccountId });
       if (filterRegion) query.set("region", filterRegion);
       const [listsResponse, vcnsResponse, subnetsResponse] = await Promise.all([
-        fetch(`/api/network/security-lists?${query.toString()}`),
-        fetch(`/api/network/vcns?${query.toString()}`),
-        fetch(`/api/network/subnets?${query.toString()}`),
+        apiFetch(`/api/network/security-lists?${query.toString()}`),
+        apiFetch(`/api/network/vcns?${query.toString()}`),
+        apiFetch(`/api/network/subnets?${query.toString()}`),
       ]);
       if (!listsResponse.ok) throw new Error(await readError(listsResponse));
       if (!vcnsResponse.ok) throw new Error(await readError(vcnsResponse));
@@ -275,7 +275,7 @@ export default function NetworkPage() {
     }
     setSavingSubnet(true);
     try {
-      const response = await fetch(`/api/network/subnets/${encodeURIComponent(subnetTarget.id)}`, {
+      const response = await apiFetch(`/api/network/subnets/${encodeURIComponent(subnetTarget.id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -308,7 +308,7 @@ export default function NetworkPage() {
     }
     setCreatingList(true);
     try {
-      const response = await fetch("/api/network/security-lists", {
+      const response = await apiFetch("/api/network/security-lists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -337,7 +337,7 @@ export default function NetworkPage() {
     }
     setSavingListName(true);
     try {
-      const response = await fetch(`/api/network/security-lists/${encodeURIComponent(list.id)}`, {
+      const response = await apiFetch(`/api/network/security-lists/${encodeURIComponent(list.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, region: regionFilter || undefined, name }),
@@ -375,7 +375,7 @@ export default function NetworkPage() {
     if (!listToDelete) return;
     setDeletingList(true);
     try {
-      const response = await fetch(`/api/network/security-lists/${encodeURIComponent(listToDelete.id)}`, {
+      const response = await apiFetch(`/api/network/security-lists/${encodeURIComponent(listToDelete.id)}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, region: regionFilter || undefined }),
@@ -420,7 +420,7 @@ export default function NetworkPage() {
         if (ruleForm.icmpType) body.icmpType = Number(ruleForm.icmpType);
         if (ruleForm.icmpCode) body.icmpCode = Number(ruleForm.icmpCode);
       }
-      const response = await fetch(`/api/network/security-lists/${encodeURIComponent(ruleFormListId)}/rules`, {
+      const response = await apiFetch(`/api/network/security-lists/${encodeURIComponent(ruleFormListId)}/rules`, {
         method: editingRuleKey === null ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -445,7 +445,7 @@ export default function NetworkPage() {
     if (!ruleToDelete) return;
     setDeletingRule(true);
     try {
-      const response = await fetch(`/api/network/security-lists/${encodeURIComponent(ruleToDelete.list.id)}/rules`, {
+      const response = await apiFetch(`/api/network/security-lists/${encodeURIComponent(ruleToDelete.list.id)}/rules`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -470,7 +470,7 @@ export default function NetworkPage() {
     if (!vcnToDelete) return;
     setDeletingVcn(true);
     try {
-      const response = await fetch(`/api/network/vcns/${encodeURIComponent(vcnToDelete.id)}`, {
+      const response = await apiFetch(`/api/network/vcns/${encodeURIComponent(vcnToDelete.id)}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, region: regionFilter || undefined }),

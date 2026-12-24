@@ -21,7 +21,7 @@ import {
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Chip } from "@/components/chip";
-import { readJson } from "@/lib/api-client";
+import { apiFetch, readJson } from "@/lib/api-client";
 import { copyToClipboard, stateBadgeVariant, stateLabel } from "@/lib/machine-display";
 import { ociRegionLabel } from "@/lib/oci-regions";
 
@@ -98,7 +98,7 @@ export default function DashboardPage() {
       // 1. AWS 機器資料 (EC2 / Lightsail)
       (async () => {
         try {
-          const res = await fetch("/api/machines");
+          const res = await apiFetch("/api/machines");
           if (res.ok) {
             const raw = await readJson<Machine[] | { machines?: Machine[] }>(res);
             const list = Array.isArray(raw) ? raw : (raw?.machines || []);
@@ -123,7 +123,7 @@ export default function DashboardPage() {
       // 2. OCI 執行個體資料
       (async () => {
         try {
-          const res = await fetch("/api/instances");
+          const res = await apiFetch("/api/instances");
           if (res.ok) {
             const data = await readJson<{ instances?: OciInstance[] } | OciInstance[]>(res);
             const list = Array.isArray(data) ? data : (data?.instances || []);
@@ -143,7 +143,7 @@ export default function DashboardPage() {
       // 3. OCI 保留 IP
       (async () => {
         try {
-          const res = await fetch("/api/reserved-ips");
+          const res = await apiFetch("/api/reserved-ips");
           if (res.ok) {
             const data = await readJson<{ reservedIps?: ReservedIp[] } | ReservedIp[]>(res);
             const ips = Array.isArray(data) ? data : (data?.reservedIps || []);
@@ -158,8 +158,8 @@ export default function DashboardPage() {
       (async () => {
         try {
           const [awsRes, ociRes] = await Promise.all([
-            fetch("/api/accounts"),
-            fetch("/api/oci-accounts"),
+            apiFetch("/api/accounts"),
+            apiFetch("/api/oci-accounts"),
           ]);
           if (awsRes.ok) {
             const data = await readJson<{ accounts?: unknown[] } | unknown[]>(awsRes);
@@ -179,7 +179,7 @@ export default function DashboardPage() {
       // 5. 最新操作日誌
       (async () => {
         try {
-          const res = await fetch("/api/logs?limit=5");
+          const res = await apiFetch("/api/logs?limit=5");
           if (res.ok) {
             const data = await readJson<{ logs?: LogEntry[] } | LogEntry[]>(res);
             const logs = Array.isArray(data) ? data : (data?.logs || []);

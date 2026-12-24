@@ -1,6 +1,9 @@
 import { base64ToBytes, bytesToBase64 } from "./bytes.js";
 
 const KEY_VERSION = 1;
+// 注意：AAD 前綴含歷史品牌名 aws-console，屬於資料格式的一部分。
+// 既有 D1 密文都以這些字串加密；即使 Worker/品牌已改名為 cloud-console，
+// 這些前綴也必須永久保留，否則所有既有憑證與 secret 將無法解密。
 const AAD = new TextEncoder().encode(`aws-console-credentials:v${KEY_VERSION}`);
 
 async function importEncryptionKey(base64Key) {

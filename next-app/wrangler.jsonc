@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "aws-console",
+  "name": "cloud-console",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-08-31",
   "compatibility_flags": [
@@ -26,15 +26,17 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "aws-console"
+      "service": "cloud-console"
     }
   ],
   "d1_databases": [
     {
       "binding": "DB",
-      // 正式資料庫：migrations 已隨 Nuxt 版移除遷入 next-app，資料原樣沿用；
-      // Worker 上的 secrets（CREDENTIAL_ENCRYPTION_KEY、SESSION_SECRET）
-      // 在同名部署時保留，加密資料可直接解密。
+      // 正式資料庫：migrations 已隨 Nuxt 版移除遷入 next-app，資料原樣沿用。
+      // D1 實體名稱沿用歷史名 aws-console（Cloudflare D1 不支援重新命名）；
+      // 綁定以 database_id 為準，Worker/品牌名稱已改為 cloud-console。
+      // 注意：Worker 改名後 secrets 不會自動沿用，部署前須確認新 Worker 上有
+      // 相同值的 CREDENTIAL_ENCRYPTION_KEY，否則既有 D1 密文無法解密。
       "database_name": "aws-console",
       "database_id": "95917b87-defb-4175-a060-875dc58d8796",
       "migrations_dir": "./server/db/migrations"

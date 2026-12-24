@@ -5,8 +5,10 @@ import {
   deleteShareLink,
   getShareLinkById,
   listMachines,
+  listOciAccounts,
   updateShareLink,
 } from "@/server/utils/db.js";
+import { normalizeOciShareTargets } from "@/server/utils/share-oci.js";
 import { errorResponse, jsonResponse, readJsonBody } from "@/server/utils/http.js";
 import { validateInput } from "@/server/utils/validate.js";
 import { getEnv } from "@/server/env";
@@ -15,6 +17,7 @@ import { requireApiSession } from "@/server/api-guard";
 const MAX_BODY_BYTES = 10240;
 const MAX_COOLDOWN_MINUTES = 1440;
 const MAX_DAILY_LIMIT = 10000;
+const MAX_MACHINES_PER_LINK = 50;
 
 function parseId(rawId: string): number | null {
   const id = Number(rawId);
@@ -42,7 +45,11 @@ export async function PATCH(
   if (!body || typeof body !== "object") {
     return errorResponse(400, "請求內容無效。");
   }
-  const updates: { name?: string; cooldownMinutes?: number; enabled?: boolean; machineIds?: number[]; dailyLimit?: number } = {};
+  const existing = await getShareLinkById(env.DB, id);
+  if (!existing) {
+    return errorResponse(404, "找不到指定的分享連結。");
+  }
+  const updates: { name?: string; cooldownMinutes?: number; enabled?: boolean; machineIds?: number[]; ociTargets?: Array<{ accountId: number; region: string; instanceId: string; displayName: string }>; dailyLimit?: number } = {};
   if (body.name !== undefined) {
     const name = validateInput(body.name, undefined, "連結名稱");
     if (!name.valid) {
@@ -71,19 +78,52 @@ export async function PATCH(
     updates.dailyLimit = dailyLimit;
   }
   if (body.machineIds !== undefined) {
-    if (!Array.isArray(body.machineIds) || body.machineIds.length === 0) {
-      return errorResponse(400, "請至少選擇一台要綁定的機器。");
+    if (!Array.isArray(body.machineIds)) {
+      return errorResponse(400, "機器清單格式無效。");
     }
     const machineIds = body.machineIds.map((value: unknown) => Number(value));
     if (machineIds.some((value: number) => !Number.isInteger(value) || value <= 0)) {
       return errorResponse(400, "機器清單格式無效。");
     }
-    const allMachines = await listMachines(env.DB);
-    const validIds = new Set(allMachines.map((machine: { id: number }) => machine.id));
-    if (machineIds.some((value: number) => !validIds.has(value))) {
-      return errorResponse(400, "包含無效或不存在的機器。");
+    if (machineIds.length > 0) {
+      const allMachines = await listMachines(env.DB);
+      const validIds = new Set(allMachines.map((machine: { id: number }) => machine.id));
+      if (machineIds.some((value: number) => !validIds.has(value))) {
+        return errorResponse(400, "包含無效或不存在的機器。");
+      }
     }
     updates.machineIds = machineIds;
+  }
+  if (body.ociTargets !== undefined) {
+    const parsed = normalizeOciShareTargets(body.ociTargets);
+    if (!parsed.valid) {
+      return errorResponse(400, parsed.error || "OCI 實例清單格式無效");
+    }
+    const parsedTargets = Array.isArray(parsed.targets) ? parsed.targets : [];
+    if (parsedTargets.length > 0) {
+      const ociAccounts = await listOciAccounts(env.DB);
+      const enabledAccountIds = new Set<number>(
+        ociAccounts
+          .filter((account: { id: number; enabled: boolean }) => account.enabled)
+          .map((account: { id: number }) => Number(account.id)),
+      );
+      if (parsedTargets.some(target => !enabledAccountIds.has(target.accountId))) {
+        return errorResponse(400, "所選 OCI 帳號不存在或已停用。");
+      }
+    }
+    updates.ociTargets = parsedTargets;
+  }
+  const finalMachineCount = updates.machineIds !== undefined
+    ? updates.machineIds.length
+    : (existing.machines?.length || 0);
+  const finalOciCount = updates.ociTargets !== undefined
+    ? updates.ociTargets.length
+    : (existing.ociTargets?.length || 0);
+  if (finalMachineCount + finalOciCount === 0) {
+    return errorResponse(400, "請至少保留一台綁定機器。");
+  }
+  if (finalMachineCount + finalOciCount > MAX_MACHINES_PER_LINK) {
+    return errorResponse(400, `一條連結最多綁定 ${MAX_MACHINES_PER_LINK} 台機器。`);
   }
 
   const updated = await updateShareLink(env.DB, id, updates);

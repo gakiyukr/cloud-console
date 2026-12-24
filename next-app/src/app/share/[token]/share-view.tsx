@@ -27,6 +27,10 @@ const STAGE_LABELS: Record<string, string> = {
   started: "執行個體已重新啟動",
   waiting_ip: "等待新公網 IP",
   completed: "換 IP 完成",
+  lookup: "查詢現有公網 IP",
+  delete: "釋放／停止舊 IP",
+  create: "配置／啟動新 IP",
+  retry: "重新嘗試配置",
 };
 
 // Cap widget 以 CDN 載入；內建翻譯不含 zh-TW，
@@ -275,7 +279,9 @@ function formatRemaining(ms: number) {
 }
 
 interface ShareMachine {
-  id: number
+  key: string
+  id: number | null
+  ociTargetId?: number
   name: string
   state: string | null
   publicIpAddress: string | null
@@ -298,10 +304,10 @@ export default function ShareView({ token, linkName }: { token: string; linkName
   const [machines, setMachines] = useState<ShareMachine[]>([]);
   const [loading, setLoading] = useState(true);
   const [gone, setGone] = useState(false);
-  const [pendingMachineId, setPendingMachineId] = useState<number | null>(null);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressEntry[]>([]);
   // 機器 ID → 冷卻結束時間（epoch ms）；以每秒更新時鐘驅動倒數顯示
-  const [cooldowns, setCooldowns] = useState<Record<number, number | null>>({});
+  const [cooldowns, setCooldowns] = useState<Record<string, number | null>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   // 人機驗證：後台開關 + 多渠道配置 + 目前選擇渠道與已解決憑證
   const [captchaEnabled, setCaptchaEnabled] = useState(false);
@@ -344,7 +350,7 @@ export default function ShareView({ token, linkName }: { token: string; linkName
     if (providers.length > 0) {
       setActiveProviderId(current => (providers.some(p => p.provider === current) ? current : providers[0].provider));
     }
-    setCooldowns(Object.fromEntries(rows.map(machine => [machine.id, machine.cooldownUntil])));
+    setCooldowns(Object.fromEntries(rows.map(machine => [machine.key, machine.cooldownUntil])));
   }, [base]);
 
   useEffect(() => {
@@ -389,19 +395,19 @@ export default function ShareView({ token, linkName }: { token: string; linkName
   }
 
   async function rotateMachine(machine: ShareMachine, token?: string | null, provider?: string | null) {
-    if (pendingMachineId !== null) return;
+    if (pendingKey !== null) return;
     if (captchaEnabled && !token) {
       toastDanger("請先完成人機驗證");
       return;
     }
-    setPendingMachineId(machine.id);
+    setPendingKey(machine.key);
     setProgress([]);
     try {
       const response = await fetch(`${base}/rotate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          machineId: machine.id,
+          ...(machine.ociTargetId != null ? { ociTargetId: machine.ociTargetId } : { machineId: machine.id }),
           ...(captchaEnabled && token ? { captchaToken: token, captchaProvider: provider || "cap" } : {}),
         }),
       });
@@ -425,14 +431,15 @@ export default function ShareView({ token, linkName }: { token: string; linkName
       });
       toast.success(String(result.message || "公網 IP 已更換"));
       if (typeof result.cooldownUntil === "number") {
-        setCooldowns(previous => ({ ...previous, [machine.id]: result.cooldownUntil as number }));
+        const resultKey = typeof result.key === "string" ? result.key : machine.key;
+        setCooldowns(previous => ({ ...previous, [resultKey]: result.cooldownUntil as number }));
       }
       await loadMachines();
       resetWidget();
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : "更換 IP 失敗");
     } finally {
-      setPendingMachineId(null);
+      setPendingKey(null);
     }
   }
 
@@ -461,7 +468,7 @@ export default function ShareView({ token, linkName }: { token: string; linkName
       <div className="mb-8 text-center">
         <h1 className="text-2xl font-bold tracking-tight">{linkName}</h1>
         <p className="mt-2 text-sm text-muted">
-          更換公網 IP 會將機器關機再開機，約需 1–2 分鐘，期間服務會短暫中斷。
+          更換公網 IP 期間服務會短暫中斷（AWS 為關機再開機，OCI 為重新指派臨時公網 IP）。
         </p>
         {dailyUsage ? (
           <p className="mt-1 text-xs text-muted">
@@ -480,14 +487,14 @@ export default function ShareView({ token, linkName }: { token: string; linkName
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {machines.map(machine => {
-            const cooldownUntil = cooldowns[machine.id] || null;
+            const cooldownUntil = cooldowns[machine.key] || null;
             const remainingMs = cooldownUntil ? cooldownUntil - nowMs : 0;
             const cooling = remainingMs > 0;
             const running = machine.state === "running";
-            const busy = pendingMachineId !== null;
+            const busy = pendingKey !== null;
             const quotaExhausted = dailyUsage !== null && dailyUsage.used >= dailyUsage.limit;
             return (
-              <Card key={machine.id} className="min-w-0">
+              <Card key={machine.key} className="min-w-0">
                 <Card.Content className="grid grid-cols-1 gap-3 p-6">
                   <div className="flex items-start justify-between gap-2">
                     <h2 className="min-w-0 truncate text-base font-semibold" title={machine.name}>
@@ -524,7 +531,7 @@ export default function ShareView({ token, linkName }: { token: string; linkName
                         setConfirmTarget(machine);
                       }}
                     >
-                      {pendingMachineId === machine.id ? (
+                      {pendingKey === machine.key ? (
                         <>
                           <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />
                           換 IP 執行中…
@@ -557,12 +564,12 @@ export default function ShareView({ token, linkName }: { token: string; linkName
         </div>
       )}
 
-      {pendingMachineId !== null || progress.length > 0 ? (
+      {pendingKey !== null || progress.length > 0 ? (
         <Card className="mt-6">
           <Card.Content className="grid grid-cols-1 gap-3 p-6">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">執行進度</h3>
-              <Button variant="ghost" size="sm" aria-label="重新整理狀態" isDisabled={pendingMachineId !== null} onPress={refresh}>
+              <Button variant="ghost" size="sm" aria-label="重新整理狀態" isDisabled={pendingKey !== null} onPress={refresh}>
                 <RefreshCw aria-hidden size={14} className="mr-1" />
                 重新整理
               </Button>
@@ -608,7 +615,9 @@ export default function ShareView({ token, linkName }: { token: string; linkName
                   更換公網 IP 嗎？
                 </p>
                 <p className="text-xs text-muted">
-                  更換公網 IP 會將機器關機後重新開機，約需 1–2 分鐘，期間連線將會短暫中斷。
+                  {confirmTarget?.ociTargetId != null
+                    ? "OCI 會釋放目前的臨時公網 IP 並重新指派新的臨時 IP，期間連線會短暫中斷（不重新開機）。"
+                    : "更換公網 IP 會將機器關機後重新開機，約需 1–2 分鐘，期間連線將會短暫中斷。"}
                 </p>
                 {captchaEnabled && captchaProviders.length > 0 ? (
                   <div className="mt-2 rounded-lg border bg-surface-subtle p-4">

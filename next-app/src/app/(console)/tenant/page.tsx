@@ -12,7 +12,7 @@ import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
-import { readError, readJson, toastDanger } from "@/lib/api-client";
+import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { truncateOcid } from "@/lib/ocid";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
@@ -108,7 +108,7 @@ export default function TenantPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const response = await fetch("/api/oci-accounts");
+      const response = await apiFetch("/api/oci-accounts");
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ accounts: OciAccountOption[] }>(response);
       setAccounts(payload.accounts);
@@ -123,7 +123,7 @@ export default function TenantPage() {
     if (!targetAccountId) return;
     setLoading(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/tenant`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/tenant`);
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<TenancyPayload>(response);
       setTenancy(payload.tenancy);
@@ -142,7 +142,7 @@ export default function TenantPage() {
     setSettingsLoading(true);
     setSettingsError("");
     try {
-      const response = await fetch(`/api/oci-accounts/${targetAccountId}/iam/settings`);
+      const response = await apiFetch(`/api/oci-accounts/${targetAccountId}/iam/settings`);
       if (!response.ok) {
         throw new Error(await readError(response));
       }
@@ -180,7 +180,7 @@ export default function TenantPage() {
     if (!accountId) return;
     setDetectingPlan(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${accountId}/plan-type`, { method: "POST" });
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/plan-type`, { method: "POST" });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await readJson<{ planType: string, accountType: string }>(response);
       setPlanType(payload.planType);
@@ -195,7 +195,7 @@ export default function TenantPage() {
   async function submitCreateUser() {
     setCreating(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${accountId}/iam/users`, {
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/users`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -221,7 +221,7 @@ export default function TenantPage() {
     if (!editTarget) return;
     setSavingEdit(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(editTarget.id)}/action`,
         {
           method: "POST",
@@ -248,7 +248,7 @@ export default function TenantPage() {
     if (!passwordTarget) return;
     setResetting(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(passwordTarget.id)}/action`,
         {
           method: "POST",
@@ -271,7 +271,7 @@ export default function TenantPage() {
     if (!clearKeyTarget) return;
     setClearingKeys(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(clearKeyTarget.id)}/action`,
         {
           method: "POST",
@@ -294,7 +294,7 @@ export default function TenantPage() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/oci-accounts/${accountId}/iam/users/${encodeURIComponent(deleteTarget.id)}/action`,
         {
           method: "POST",
@@ -317,7 +317,7 @@ export default function TenantPage() {
     setSavingDays(true);
     try {
       const days = passwordDays.trim() === "" ? 0 : Number(passwordDays);
-      const response = await fetch(`/api/oci-accounts/${accountId}/iam/settings/password-expiry`, {
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/settings/password-expiry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ days }),
@@ -335,7 +335,7 @@ export default function TenantPage() {
   async function submitRecipients() {
     setSavingRecipients(true);
     try {
-      const response = await fetch(`/api/oci-accounts/${accountId}/iam/settings/notification-recipients`, {
+      const response = await apiFetch(`/api/oci-accounts/${accountId}/iam/settings/notification-recipients`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ recipients: recipients.map(value => value.trim()).filter(Boolean) }),

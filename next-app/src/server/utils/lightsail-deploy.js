@@ -190,7 +190,7 @@ export async function deployLightsailInstance(awsEnv, body, onProgress) {
       // ipAddressType：ipv4 或 dualstack（IPv6）；由部署表單的 IPv6 選項決定
       ipAddressType: isIpv6Enabled ? "dualstack" : "ipv4",
       tags: [
-        { key: "ManagedBy", value: "aws-console-lightsail" },
+        { key: "ManagedBy", value: "cloud-console-lightsail" },
         { key: "DeployedAt", value: new Date().toISOString() },
       ],
     });

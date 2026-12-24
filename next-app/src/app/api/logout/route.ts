@@ -1,10 +1,10 @@
-// POST /api/logout：清除 session cookie。
-// 前端側邊欄登出按鈕呼叫後導向 /login；IdP 端的 SSO session 不受影響。
-import { buildClearedSessionCookie } from "@/server/utils/auth.js";
-import { jsonResponse } from "@/server/utils/http.js";
+// POST /api/logout：撤銷目前 D1 session 並清除 session／csrf cookie。
+// 只撤銷本地會話，不導向 IdP logout（讓使用者在 authentik 端自行選擇帳號）。
+import { getEnv } from "@/server/env";
+import { runLogoutRoute } from "@/server/utils/auth-routes.js";
 
-export async function POST(): Promise<Response> {
-  const headers = new Headers(jsonResponse({ ok: true }).headers);
-  headers.append("Set-Cookie", buildClearedSessionCookie());
-  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request): Promise<Response> {
+  return runLogoutRoute({ request, env: await getEnv() });
 }

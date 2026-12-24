@@ -34,6 +34,7 @@ export interface MachineTableActions {
   onRebootIp: (machine: MachineRow) => void
   onIpv6: (machine: MachineRow) => void
   onOpenFirewall?: (machine: MachineRow) => void
+  onManageFirewall?: (machine: MachineRow) => void
   onTerminate: (machine: MachineRow) => void
 }
 
@@ -84,9 +85,15 @@ export function MachineTable({
   // 後端 /api/machines/:id/reboot-ip 已同時支援 EC2 與 Lightsail；
   // Lightsail 由 rotateLightsailPublicIp 處理動態 IP 與 Static IP 重配。
   const showRebootIp = platform === "ec2" || platform === "lightsail";
-  // 一鍵開全部防火牆僅 Lightsail（PutInstancePublicPorts）；EC2 規則在 /security-groups。
+  // 一鍵開全部防火牆與規則管理僅 Lightsail；EC2 規則在 /security-groups。
   const showFirewall = platform === "lightsail" && Boolean(actions.onOpenFirewall);
-  const actionsWidthClass = showFirewall ? "w-[600px]" : "w-[510px]";
+  const showManageFirewall = platform === "lightsail" && Boolean(actions.onManageFirewall);
+  const actionsWidthClass = showFirewall
+    ? (showManageFirewall ? "w-[680px]" : "w-[600px]")
+    : "w-[510px]";
+  const tableMinWidthClass = showFirewall
+    ? (showManageFirewall ? "min-w-[2170px]" : "min-w-[2090px]")
+    : "min-w-[2000px]";
 
   if (loading) {
     return (
@@ -109,7 +116,7 @@ export function MachineTable({
           {/* table-fixed + 每欄固定寬度：避免 auto layout 在窄螢幕把名稱、
               地區、狀態壓成折行，也避免寬螢幕把留白拉散。總寬小於容器時
               由 ScrollContainer 橫向捲動。 */}
-          <Table.Content aria-label="機器清單" className={`${showFirewall ? "min-w-[2090px]" : "min-w-[2000px]"} table-fixed`}>
+          <Table.Content aria-label="機器清單" className={`${tableMinWidthClass} table-fixed`}>
             <Table.Header>
               <Table.Column isRowHeader className="w-[300px]">名稱</Table.Column>
               <Table.Column className="w-[130px]">地區</Table.Column>
@@ -243,6 +250,16 @@ export function MachineTable({
                               onPress={() => actions.onOpenFirewall?.(machine)}
                             >
                               開防火牆
+                            </Button>
+                          ) : null}
+                          {showManageFirewall ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              isDisabled={actionPendingId !== null || busyPending}
+                              onPress={() => actions.onManageFirewall?.(machine)}
+                            >
+                              規則
                             </Button>
                           ) : null}
                           <Button
