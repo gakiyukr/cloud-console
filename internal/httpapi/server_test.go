@@ -191,6 +191,12 @@ func (f *fakeOCI) ReleaseEphemeralForPrivateIP(ctx context.Context, region, comp
 func (f *fakeOCI) ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error) {
 	return []oci.VNICOption{{VNICID: "ocid1.vnic.oc1..v", DisplayName: "primary", PublicIP: "203.0.113.52", PrivateIPID: "ocid1.privateip.oc1..p"}}, nil
 }
+func (f *fakeOCI) GetTrafficData(ctx context.Context, region, compartment, vnicID string, start, end time.Time, interval string) (*oci.TrafficSeries, error) {
+	return &oci.TrafficSeries{Time: []string{"2026-12-24T00:00:00Z"}, Inbound: []float64{1024}, Outbound: []float64{2048}}, nil
+}
+func (f *fakeOCI) GetMonthlyTraffic(ctx context.Context, region, compartment, vnicID string, year, month int) (float64, float64, error) {
+	return 1024, 2048, nil
+}
 func intPtr(value int) *int { return &value }
 
 type client struct {

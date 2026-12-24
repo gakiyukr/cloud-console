@@ -11,14 +11,14 @@
 - **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
 - **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail（非同步任務，避開 Cloudflare 100 秒限制）。
 - **EC2 網路**：VPC 選擇、安全群組建立／刪除、入站／出站規則 CRUD、ENI 安全群組關聯、區域快取。
-- **OCI 進階（M3.4）**：執行個體別名／備註、顯示名稱、Flex 規格；VCN／子網／安全清單列表、安全清單建立／改名／刪除、入站／出站規則 CRUD、子網安全清單關聯、VCN／子網刪除；保留公網 IP 列表／申請／綁定／解綁／釋放、執行個體 VNIC 查詢。
+- **OCI 進階（M3.4）**：執行個體別名／備註、顯示名稱、Flex 規格；VCN／子網／安全清單列表、安全清單建立／改名／刪除、入站／出站規則 CRUD、子網安全清單關聯、VCN／子網刪除；保留公網 IP 列表／申請／綁定／解綁／釋放、執行個體 VNIC 查詢；VNIC 流量時間序列與當月入站／出站合計（Monitoring `oci_vcn`）。
 - **日誌**：操作稽核與查詢。
 - **阿里雲守護**：與 console 同進程運行 `RunDaemonContext` 與 Telegram Bot；獨立 `guardhome/` 保存 config.json、state.json、heartbeat.json、cycle.lock、logs 與 backups；網頁提供狀態、實例 CRUD、開關機、排程、暫停、立即檢測、設定與日誌。
-- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、OCI 執行個體、阿里雲守護、帳號管理、操作日誌。
+- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、安全群組、OCI 執行個體、虛擬網路、保留 IP、監控、阿里雲守護、帳號管理、操作日誌、分享連結。
 
 ### 尚未包含（M3 後續）
 
-EC2/Lightsail/OCI 部署與 SSE、Wavelength 建機、OCI IAM／租戶／監控／成本、換 IP／IPv6／root 密碼、DDNS、Captcha、代理池、SSH 公鑰、OCI 分享目標與 Lightsail 靜態 IP 換 IP。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路與保留 IP 已於 M3.1–M3.4 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
+EC2/Lightsail/OCI 部署與 SSE、Wavelength 建機、OCI IAM／租戶／成本／配額、換 IP／IPv6／root 密碼、DDNS、Captcha、代理池、SSH 公鑰、OCI 分享目標與 Lightsail 靜態 IP 換 IP。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP 與流量監控已於 M3.1–M3.4 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 
