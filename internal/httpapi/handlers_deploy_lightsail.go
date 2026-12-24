@@ -161,3 +161,27 @@ func (s *Server) handleLightsailDeploy(w http.ResponseWriter, r *http.Request) {
 		InstanceID: &result.InstanceID, Status: "success", Detail: &detail,
 	})
 }
+
+func (s *Server) handleLightsailInstances(w http.ResponseWriter, r *http.Request) {
+	accountID, err := parseOptionalID(r.URL.Query().Get("account_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
+		return
+	}
+	region := strings.TrimSpace(r.URL.Query().Get("region"))
+	if !ociRegionPattern.MatchString(region) {
+		writeError(w, http.StatusBadRequest, "地區格式無效")
+		return
+	}
+	_, client, err := s.awsFor(r.Context(), accountID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	instances, err := client.ListLightsail(r.Context(), region)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取 Lightsail 執行個體失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instances": instances, "region": region})
+}

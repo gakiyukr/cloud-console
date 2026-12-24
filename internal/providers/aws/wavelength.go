@@ -295,3 +295,51 @@ func (p *Provider) DeployWavelength(ctx context.Context, region, zone, vpcID, su
 	report("completed", "部署完成")
 	return result, nil
 }
+
+// ListWavelengthInstances 列出指定 Zone／VPC 的 Wavelength 執行個體。
+func (p *Provider) ListWavelengthInstances(ctx context.Context, region, zone, vpcID string) ([]map[string]any, error) {
+	filters := []ec2types.Filter{}
+	if zone != "" {
+		filters = append(filters, ec2types.Filter{Name: aws.String("availability-zone"), Values: []string{zone}})
+	}
+	if vpcID != "" {
+		filters = append(filters, ec2types.Filter{Name: aws.String("vpc-id"), Values: []string{vpcID}})
+	}
+	response, err := p.ec2Client(region).DescribeInstances(ctx, &ec2.DescribeInstancesInput{Filters: filters})
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, reservation := range response.Reservations {
+		for _, instance := range reservation.Instances {
+			state := ""
+			if instance.State != nil {
+				state = string(instance.State.Name)
+			}
+			carrierIP := ""
+			for _, nic := range instance.NetworkInterfaces {
+				if nic.Association != nil {
+					if ip := aws.ToString(nic.Association.CarrierIp); ip != "" {
+						carrierIP = ip
+					}
+				}
+			}
+			out = append(out, map[string]any{
+				"id": aws.ToString(instance.InstanceId), "name": instanceNameTag(instance.Tags),
+				"state": state, "privateIpAddress": aws.ToString(instance.PrivateIpAddress),
+				"publicIpAddress": carrierIP, "instanceType": string(instance.InstanceType),
+				"availabilityZone": aws.ToString(instance.Placement.AvailabilityZone),
+			})
+		}
+	}
+	return out, nil
+}
+
+func instanceNameTag(tags []ec2types.Tag) string {
+	for _, tag := range tags {
+		if aws.ToString(tag.Key) == "Name" {
+			return aws.ToString(tag.Value)
+		}
+	}
+	return ""
+}

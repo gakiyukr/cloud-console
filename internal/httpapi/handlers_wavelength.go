@@ -199,3 +199,47 @@ func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) 
 		InstanceID: &result.InstanceID, Status: "success", Detail: &detail,
 	})
 }
+func (s *Server) handleWavelengthRegions(w http.ResponseWriter, r *http.Request) {
+	_, client, _, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	regions, err := client.ListEC2Regions(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取 Region 失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"regions": regions})
+}
+
+func (s *Server) handleWavelengthVPCs(w http.ResponseWriter, r *http.Request) {
+	_, client, region, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	vpcs, err := client.ListVPCs(r.Context(), region)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取 VPC 失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"vpcs": vpcs})
+}
+
+func (s *Server) handleWavelengthOSOptions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"os": aws.DeployOSOptions()})
+}
+
+func (s *Server) handleWavelengthInstances(w http.ResponseWriter, r *http.Request) {
+	_, client, region, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	zone := strings.TrimSpace(r.URL.Query().Get("zone"))
+	vpcID := strings.TrimSpace(r.URL.Query().Get("vpc_id"))
+	instances, err := client.ListWavelengthInstances(r.Context(), region, zone, vpcID)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取 Wavelength 執行個體失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instances": instances})
+}
