@@ -63,4 +63,10 @@ func TestMachineRebootIP(t *testing.T) {
 	if resp.StatusCode != 200 || body["newIp"] != "203.0.113.11" {
 		t.Fatalf("EC2 換 IP 失敗: %d %v", resp.StatusCode, body)
 	}
+
+	resp = c.do("POST", "/api/machines/1/ipv6", map[string]any{}, true)
+	body = readBody(t, resp)
+	if resp.StatusCode != 200 || body["ipv6Address"] != "2001:db8::1" || body["platform"] != "ec2" {
+		t.Fatalf("EC2 開通 IPv6 失敗: %d %v", resp.StatusCode, body)
+	}
 }
