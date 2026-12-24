@@ -27,6 +27,7 @@ type Config struct {
 	BaseURL       string
 	CookieSecure  bool
 	EncryptionKey string // Base64 編碼的 32 bytes AES 主金鑰
+	SetupToken    string // OOBE /setup 的一次性設定權杖；空值代表停用
 	OIDC          OIDC
 }
 
@@ -38,6 +39,7 @@ func Load() (Config, error) {
 		BaseURL:       strings.TrimRight(env("BASE_URL", "http://127.0.0.1:8787"), "/"),
 		CookieSecure:  envBool("COOKIE_SECURE", true),
 		EncryptionKey: os.Getenv("CREDENTIAL_ENCRYPTION_KEY"),
+		SetupToken:    os.Getenv("SETUP_TOKEN"),
 		OIDC: OIDC{
 			Issuer:       os.Getenv("OIDC_ISSUER"),
 			ClientID:     os.Getenv("OIDC_CLIENT_ID"),

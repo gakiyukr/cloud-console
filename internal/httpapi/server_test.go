@@ -302,6 +302,9 @@ func (f *fakeOCI) ListCreateOptions(ctx context.Context, region, compartment str
 func (f *fakeOCI) ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error) {
 	return []map[string]any{{"id": "ocid1.image.oc1..i", "displayName": "Oracle Linux 9", "os": "Oracle Linux", "osVersion": "9"}}, nil
 }
+func (f *fakeOCI) InitializeNetwork(ctx context.Context, region, compartment string) (*oci.NetworkInitResult, error) {
+	return &oci.NetworkInitResult{VcnID: "ocid1.vcn.oc1..new", SubnetID: "ocid1.subnet.oc1..new", Warnings: []string{}}, nil
+}
 func (f *fakeOCI) LaunchInstance(ctx context.Context, region string, input oci.LaunchInput) (*oci.Instance, error) {
 	f.actions = append(f.actions, "oci:launch:"+input.DisplayName)
 	return &oci.Instance{ID: "ocid1.instance.oc1..new", DisplayName: input.DisplayName, LifecycleState: "PROVISIONING", Shape: input.Shape, Region: region}, nil
