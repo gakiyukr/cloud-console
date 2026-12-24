@@ -142,6 +142,40 @@ func (f *fakeOCI) UpdateInstanceShape(ctx context.Context, region, id string, oc
 	f.actions = append(f.actions, "oci:spec")
 	return nil
 }
+func (f *fakeOCI) ListVCNs(ctx context.Context, region, compartment string) ([]oci.NetworkVCN, error) {
+	return []oci.NetworkVCN{{ID: "ocid1.vcn.oc1..v", Name: "main", CIDRBlock: "10.0.0.0/16"}}, nil
+}
+func (f *fakeOCI) ListSubnets(ctx context.Context, region, compartment, vcnID string) ([]oci.NetworkSubnet, error) {
+	return []oci.NetworkSubnet{{ID: "ocid1.subnet.oc1..s", Name: "subnet", VcnID: "ocid1.vcn.oc1..v", CIDRBlock: "10.0.0.0/24", SecurityListIDs: []string{"ocid1.securitylist.oc1..l"}}}, nil
+}
+func (f *fakeOCI) ListSecurityLists(ctx context.Context, region, compartment, vcnID string) ([]oci.NetworkSecurityList, error) {
+	return []oci.NetworkSecurityList{{ID: "ocid1.securitylist.oc1..l", Name: "default", VcnID: "ocid1.vcn.oc1..v", Ingress: []oci.NetworkRule{{
+		RuleKey: "6|CIDR_BLOCK|0.0.0.0/0|in|ports:22-22||stateless:false", Protocol: "6", Source: "0.0.0.0/0",
+		TargetType: "CIDR_BLOCK", PortMin: intPtr(22), PortMax: intPtr(22), Direction: "ingress",
+	}}, Egress: []oci.NetworkRule{}}}, nil
+}
+func (f *fakeOCI) CreateSecurityList(ctx context.Context, region, compartment, vcnID, name string) (oci.NetworkSecurityList, error) {
+	return oci.NetworkSecurityList{ID: "ocid1.securitylist.oc1..new", Name: name, VcnID: vcnID}, nil
+}
+func (f *fakeOCI) RenameSecurityList(ctx context.Context, region, listID, name string) error {
+	return nil
+}
+func (f *fakeOCI) DeleteSecurityList(ctx context.Context, region, listID string) error { return nil }
+func (f *fakeOCI) DeleteVCN(ctx context.Context, region, vcnID string) error           { return nil }
+func (f *fakeOCI) DeleteSubnet(ctx context.Context, region, subnetID string) error     { return nil }
+func (f *fakeOCI) UpdateSubnetSecurityLists(ctx context.Context, region, subnetID string, listIDs []string) error {
+	return nil
+}
+func (f *fakeOCI) AddNetworkRule(ctx context.Context, region, listID string, input oci.NetworkRuleInput) (bool, error) {
+	return true, nil
+}
+func (f *fakeOCI) EditNetworkRule(ctx context.Context, region, listID, direction, ruleKey string, input oci.NetworkRuleInput) error {
+	return nil
+}
+func (f *fakeOCI) RemoveNetworkRule(ctx context.Context, region, listID, direction, ruleKey string) error {
+	return nil
+}
+func intPtr(value int) *int { return &value }
 
 type client struct {
 	t      *testing.T

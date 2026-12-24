@@ -12,6 +12,7 @@ import AliyunPage from './pages/Aliyun'
 import SharePage from './pages/Share'
 import ShareViewPage from './pages/ShareView'
 import SecurityGroupsPage from './pages/SecurityGroups'
+import NetworkPage from './pages/Network'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -42,6 +43,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/lightsail" element={<LightsailPage />} />
           <Route path="/security-groups" element={<SecurityGroupsPage />} />
           <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/network" element={<NetworkPage />} />
           <Route path="/aliyun" element={<AliyunPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />

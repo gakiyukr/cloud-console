@@ -55,6 +55,18 @@ type OCIClient interface {
 	Terminate(ctx context.Context, region, id string) error
 	UpdateInstanceName(ctx context.Context, region, id, name string) error
 	UpdateInstanceShape(ctx context.Context, region, id string, ocpus, memoryInGBs *float32) error
+	ListVCNs(ctx context.Context, region, compartment string) ([]oci.NetworkVCN, error)
+	ListSubnets(ctx context.Context, region, compartment, vcnID string) ([]oci.NetworkSubnet, error)
+	ListSecurityLists(ctx context.Context, region, compartment, vcnID string) ([]oci.NetworkSecurityList, error)
+	CreateSecurityList(ctx context.Context, region, compartment, vcnID, name string) (oci.NetworkSecurityList, error)
+	RenameSecurityList(ctx context.Context, region, listID, name string) error
+	DeleteSecurityList(ctx context.Context, region, listID string) error
+	DeleteVCN(ctx context.Context, region, vcnID string) error
+	DeleteSubnet(ctx context.Context, region, subnetID string) error
+	UpdateSubnetSecurityLists(ctx context.Context, region, subnetID string, listIDs []string) error
+	AddNetworkRule(ctx context.Context, region, listID string, input oci.NetworkRuleInput) (bool, error)
+	EditNetworkRule(ctx context.Context, region, listID, direction, ruleKey string, input oci.NetworkRuleInput) error
+	RemoveNetworkRule(ctx context.Context, region, listID, direction, ruleKey string) error
 }
 
 // Deps 是伺服器依賴；測試可替換 factory。
@@ -109,6 +121,18 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleCreate))
 	mux.HandleFunc("PATCH /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleUpdate))
 	mux.HandleFunc("DELETE /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleDelete))
+	mux.HandleFunc("GET /api/network/vcns", s.protected(s.handleOCIVCNsList))
+	mux.HandleFunc("DELETE /api/network/vcns/{id}", s.mutation(s.handleOCIVCNDelete))
+	mux.HandleFunc("GET /api/network/subnets", s.protected(s.handleOCISubnetsList))
+	mux.HandleFunc("DELETE /api/network/subnets/{id}", s.mutation(s.handleOCISubnetDelete))
+	mux.HandleFunc("PUT /api/network/subnets/{id}", s.mutation(s.handleOCISubnetUpdate))
+	mux.HandleFunc("GET /api/network/security-lists", s.protected(s.handleOCISecurityListsList))
+	mux.HandleFunc("POST /api/network/security-lists", s.mutation(s.handleOCISecurityListCreate))
+	mux.HandleFunc("PATCH /api/network/security-lists/{id}", s.mutation(s.handleOCISecurityListRename))
+	mux.HandleFunc("DELETE /api/network/security-lists/{id}", s.mutation(s.handleOCISecurityListDelete))
+	mux.HandleFunc("POST /api/network/security-lists/{id}/rules", s.mutation(s.handleOCISecurityRuleCreate))
+	mux.HandleFunc("PATCH /api/network/security-lists/{id}/rules", s.mutation(s.handleOCISecurityRuleUpdate))
+	mux.HandleFunc("DELETE /api/network/security-lists/{id}/rules", s.mutation(s.handleOCISecurityRuleDelete))
 	mux.HandleFunc("GET /api/ec2/network-interfaces", s.protected(s.handleNetworkInterfacesList))
 	mux.HandleFunc("PUT /api/ec2/network-interfaces/{id}/security-groups", s.mutation(s.handleNetworkInterfaceGroupsUpdate))
 	mux.HandleFunc("GET /api/oci-accounts", s.protected(s.handleOCIAccountsList))

@@ -55,6 +55,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Oracle Cloud",
     items: [
       { href: "/instances", label: "執行個體", icon: Cpu },
+      { href: "/network", label: "虛擬網路", icon: Network },
     ],
   },
   {
