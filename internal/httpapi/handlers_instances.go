@@ -45,7 +45,7 @@ func (s *Server) handleInstancesList(w http.ResponseWriter, r *http.Request) {
 		}
 		if cachedAt != "" {
 			writeJSON(w, http.StatusOK, map[string]any{
-				"instances": attachOCIEmptyAliases(cached), "nextPage": nil,
+				"instances": s.withOCIAliases(attachOCIEmptyAliases(cached)), "nextPage": nil,
 				"region": regionOr(region, account.Region), "cached": true, "cachedAt": cachedAt,
 			})
 			return
@@ -57,7 +57,7 @@ func (s *Server) handleInstancesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"instances": attachOCIEmptyAliases(instances), "nextPage": nil,
+		"instances": s.withOCIAliases(attachOCIEmptyAliases(instances)), "nextPage": nil,
 		"region": regionOr(region, account.Region), "cached": false, "cachedAt": cachedAt,
 	})
 }
@@ -303,4 +303,20 @@ func strPtrOrNil(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+// withOCIAliases 把 instance_aliases 的別名/備註併入列表列。
+func (s *Server) withOCIAliases(rows []map[string]any) []map[string]any {
+	aliases, err := store.ListInstanceAliases(s.deps.DB)
+	if err != nil {
+		return rows
+	}
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		if item, ok := aliases[id]; ok {
+			row["alias"] = item.Alias
+			row["notes"] = item.Notes
+		}
+	}
+	return rows
 }

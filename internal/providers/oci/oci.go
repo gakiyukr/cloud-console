@@ -37,6 +37,8 @@ type Instance struct {
 	AvailabilityDomain string
 	Region             string
 	TimeCreated        string
+	OCPUs              *float32
+	MemoryInGBs        *float32
 }
 
 // Provider 以固定憑證建立各區域的客戶端。
@@ -192,4 +194,36 @@ func strValue(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+// UpdateInstanceName 修改 OCI 顯示名稱。
+func (p *Provider) UpdateInstanceName(ctx context.Context, region, id, name string) error {
+	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	if err != nil {
+		return err
+	}
+	_, err = client.UpdateInstance(ctx, core.UpdateInstanceRequest{
+		InstanceId: common.String(id),
+		UpdateInstanceDetails: core.UpdateInstanceDetails{
+			DisplayName: common.String(name),
+		},
+	})
+	return err
+}
+
+// UpdateInstanceShape 調整 Flex shape 的 OCPU／記憶體；未提供的欄位保持 nil。
+func (p *Provider) UpdateInstanceShape(ctx context.Context, region, id string, ocpus, memoryInGBs *float32) error {
+	client, err := core.NewComputeClientWithConfigurationProvider(p.configProvider(region))
+	if err != nil {
+		return err
+	}
+	_, err = client.UpdateInstance(ctx, core.UpdateInstanceRequest{
+		InstanceId: common.String(id),
+		UpdateInstanceDetails: core.UpdateInstanceDetails{
+			ShapeConfig: &core.UpdateInstanceShapeConfigDetails{
+				Ocpus: ocpus, MemoryInGBs: memoryInGBs,
+			},
+		},
+	})
+	return err
 }

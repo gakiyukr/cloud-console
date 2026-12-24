@@ -916,3 +916,61 @@ func GetShareDailyUsage(conn *sql.DB, linkID int64, day string) int {
 func ShareQuotaDay(now time.Time) string {
 	return now.In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02")
 }
+
+// ---------- OCI instance aliases ----------
+
+type InstanceAlias struct {
+	InstanceID string `json:"instanceId"`
+	Alias      string `json:"alias"`
+	Notes      string `json:"notes"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
+}
+
+func GetInstanceAlias(conn *sql.DB, instanceID string) (*InstanceAlias, error) {
+	var item InstanceAlias
+	var notes sql.NullString
+	err := conn.QueryRow(`SELECT instance_id, alias, notes, created_at, updated_at
+		FROM instance_aliases WHERE instance_id = ?`, instanceID).
+		Scan(&item.InstanceID, &item.Alias, &notes, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	item.Notes = notes.String
+	return &item, nil
+}
+
+func ListInstanceAliases(conn *sql.DB) (map[string]InstanceAlias, error) {
+	rows, err := conn.Query(`SELECT instance_id, alias, notes, created_at, updated_at FROM instance_aliases`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]InstanceAlias{}
+	for rows.Next() {
+		var item InstanceAlias
+		var notes sql.NullString
+		if err := rows.Scan(&item.InstanceID, &item.Alias, &notes, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item.Notes = notes.String
+		out[item.InstanceID] = item
+	}
+	return out, rows.Err()
+}
+
+func SetInstanceAlias(conn *sql.DB, instanceID, alias, notes string) error {
+	_, err := conn.Exec(`INSERT INTO instance_aliases (instance_id, alias, notes)
+		VALUES (?, ?, ?)
+		ON CONFLICT(instance_id) DO UPDATE SET alias = excluded.alias, notes = excluded.notes,
+			updated_at = datetime('now')`, instanceID, alias, notes)
+	return err
+}
+
+func DeleteInstanceAlias(conn *sql.DB, instanceID string) error {
+	_, err := conn.Exec(`DELETE FROM instance_aliases WHERE instance_id = ?`, instanceID)
+	return err
+}

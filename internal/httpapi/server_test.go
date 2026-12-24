@@ -123,7 +123,8 @@ func (f *fakeOCI) ListInstances(ctx context.Context, region, compartment string)
 	}}, nil
 }
 func (f *fakeOCI) GetInstance(ctx context.Context, region, id string) (*oci.Instance, error) {
-	return &oci.Instance{ID: id, DisplayName: "oci-vm", LifecycleState: "RUNNING", Region: region}, nil
+	ocpus, memory := float32(1), float32(6)
+	return &oci.Instance{ID: id, DisplayName: "oci-vm", LifecycleState: "RUNNING", Shape: "VM.Standard.A1.Flex", Region: region, OCPUs: &ocpus, MemoryInGBs: &memory}, nil
 }
 func (f *fakeOCI) Action(ctx context.Context, region, id, action string) error {
 	f.actions = append(f.actions, "oci:"+action)
@@ -131,6 +132,14 @@ func (f *fakeOCI) Action(ctx context.Context, region, id, action string) error {
 }
 func (f *fakeOCI) Terminate(ctx context.Context, region, id string) error {
 	f.actions = append(f.actions, "oci:terminate")
+	return nil
+}
+func (f *fakeOCI) UpdateInstanceName(ctx context.Context, region, id, name string) error {
+	f.actions = append(f.actions, "oci:rename:"+name)
+	return nil
+}
+func (f *fakeOCI) UpdateInstanceShape(ctx context.Context, region, id string, ocpus, memoryInGBs *float32) error {
+	f.actions = append(f.actions, "oci:spec")
 	return nil
 }
 

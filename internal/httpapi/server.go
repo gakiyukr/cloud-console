@@ -53,6 +53,8 @@ type OCIClient interface {
 	GetInstance(ctx context.Context, region, id string) (*oci.Instance, error)
 	Action(ctx context.Context, region, id, action string) error
 	Terminate(ctx context.Context, region, id string) error
+	UpdateInstanceName(ctx context.Context, region, id, name string) error
+	UpdateInstanceShape(ctx context.Context, region, id string, ocpus, memoryInGBs *float32) error
 }
 
 // Deps 是伺服器依賴；測試可替換 factory。
@@ -127,6 +129,10 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleDelete))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
+	mux.HandleFunc("GET /api/instances/{id}/alias", s.protected(s.handleInstanceAliasGet))
+	mux.HandleFunc("PUT /api/instances/{id}/alias", s.mutation(s.handleInstanceAliasPut))
+	mux.HandleFunc("PATCH /api/instances/{id}/name", s.mutation(s.handleInstanceNameUpdate))
+	mux.HandleFunc("PATCH /api/instances/{id}/spec", s.mutation(s.handleInstanceSpecUpdate))
 	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))
 	mux.HandleFunc("POST /api/instances/{id}/action", s.mutation(s.handleInstanceAction))
 	mux.HandleFunc("GET /api/logs", s.protected(s.handleLogs))

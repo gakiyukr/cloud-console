@@ -44,6 +44,7 @@ func Migrate(conn *sql.DB) error {
 	}{
 		{1, "migrations/0001_init.sql"},
 		{2, "migrations/0002_share.sql"},
+		{3, "migrations/0003_instance_aliases.sql"},
 	}
 	for _, step := range steps {
 		if version >= step.version {
