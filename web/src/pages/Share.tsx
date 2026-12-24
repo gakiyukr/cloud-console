@@ -38,6 +38,8 @@ export default function SharePage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
+  const [captcha, setCaptcha] = useState<{ enabled: boolean; providers: Array<{ provider: string; name: string; enabled: boolean; configured: boolean; endpoint: string; siteKey: string; secretHint: string | null }> } | null>(null)
+  const [captchaForm, setCaptchaForm] = useState({ provider: 'turnstile', endpoint: '', siteKey: '', secret: '', enabled: true })
 
   const load = useCallback(async () => {
     const [linkResp, machineResp] = await Promise.all([
@@ -49,7 +51,9 @@ export default function SharePage() {
     const linkData = await readJson<{ links: ShareLink[] }>(linkResp)
     const machineData = await readJson<Machine[]>(machineResp)
     setLinks(linkData.links ?? [])
-    setMachines(machineData ?? [])
+    setMachines(Array.isArray(machineData) ? machineData : [])
+    const captchaResp = await apiFetch('/api/captcha-settings')
+    if (captchaResp.ok) setCaptcha(await readJson(captchaResp))
   }, [])
 
   useEffect(() => {
@@ -121,6 +125,46 @@ export default function SharePage() {
 
   if (loading) {
     return <div className="grid min-h-[40vh] place-items-center text-sm text-default-500">載入中…</div>
+  }
+
+  async function saveCaptcha() {
+    try {
+      const response = await apiFetch('/api/captcha-settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(captchaForm),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success('人機驗證設定已儲存')
+      await load()
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '儲存失敗')
+    }
+  }
+
+  async function toggleCaptcha(enabled: boolean) {
+    try {
+      const response = await apiFetch('/api/captcha-settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ captchaEnabled: enabled }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success(enabled ? '分享頁人機驗證已開啟' : '分享頁人機驗證已關閉')
+      await load()
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '切換失敗')
+    }
+  }
+
+  async function removeCaptcha(provider: string) {
+    if (!window.confirm('確定移除此渠道設定？')) return
+    try {
+      const response = await apiFetch(`/api/captcha-settings?provider=${encodeURIComponent(provider)}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success('已移除')
+      await load()
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '移除失敗')
+    }
   }
 
   return (
@@ -229,6 +273,56 @@ export default function SharePage() {
           </div>
         </div>
       )}
+    
+      <Card><Card.Content className="grid gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">分享頁人機驗證</h2>
+            <p className="mt-1 text-xs text-default-500">開啟後訪客換 IP 前必須完成 Cap／Turnstile／hCaptcha。</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={captcha?.enabled ?? false} onChange={e => toggleCaptcha(e.target.checked)} /> 啟用
+          </label>
+        </div>
+        {captcha && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-sm">
+              <thead className="text-xs text-default-500"><tr><th className="py-2">渠道</th><th>狀態</th><th>Site Key</th><th>Secret</th><th>操作</th></tr></thead>
+              <tbody>
+                {captcha.providers.map(item => (
+                  <tr key={item.provider} className="border-t border-default-100">
+                    <td className="py-2 text-xs">{item.name}</td>
+                    <td className="text-xs">{item.enabled ? '啟用' : '停用'}／{item.configured ? '已配置' : '未配置'}</td>
+                    <td className="max-w-[180px] truncate text-xs">{item.siteKey || '—'}</td>
+                    <td className="text-xs">{item.secretHint || '—'}</td>
+                    <td className="py-2"><div className="flex gap-1">
+                      <Button size="sm" variant="secondary" onPress={() => setCaptchaForm({ provider: item.provider, endpoint: item.endpoint, siteKey: item.siteKey, secret: '', enabled: item.enabled })}>編輯</Button>
+                      <Button size="sm" variant="danger" onPress={() => removeCaptcha(item.provider)}>移除</Button>
+                    </div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <label className="grid gap-1 text-sm"><span className="text-default-600">渠道</span>
+            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={captchaForm.provider} onChange={e => setCaptchaForm({ ...captchaForm, provider: e.target.value })}>
+              <option value="turnstile">Cloudflare Turnstile</option><option value="hcaptcha">hCaptcha</option><option value="cap">Cap</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">Endpoint（Cap 必填）</span>
+            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={captchaForm.endpoint} onChange={e => setCaptchaForm({ ...captchaForm, endpoint: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">Site Key</span>
+            <input className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={captchaForm.siteKey} onChange={e => setCaptchaForm({ ...captchaForm, siteKey: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">Secret（留空沿用）</span>
+            <input type="password" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={captchaForm.secret} onChange={e => setCaptchaForm({ ...captchaForm, secret: e.target.value })} />
+          </label>
+          <div className="flex items-end"><Button size="sm" isDisabled={!captchaForm.siteKey} onPress={saveCaptcha}>儲存渠道</Button></div>
+        </div>
+      </Card.Content></Card>
     </div>
   )
 }

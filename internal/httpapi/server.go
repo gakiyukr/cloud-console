@@ -139,6 +139,9 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/auth/emergency", s.handleEmergency)
 
 	mux.HandleFunc("POST /api/logout", s.mutation(s.handleLogout))
+	mux.HandleFunc("GET /api/captcha-settings", s.protected(s.handleCaptchaSettingsGet))
+	mux.HandleFunc("PUT /api/captcha-settings", s.mutation(s.handleCaptchaSettingsPut))
+	mux.HandleFunc("DELETE /api/captcha-settings", s.mutation(s.handleCaptchaSettingsDelete))
 	mux.HandleFunc("GET /api/ddns/domains", s.protected(s.handleDDNSDomainsList))
 	mux.HandleFunc("POST /api/ddns/domains", s.mutation(s.handleDDNSDomainCreate))
 	mux.HandleFunc("PUT /api/ddns/domains/{id}", s.mutation(s.handleDDNSDomainUpdate))

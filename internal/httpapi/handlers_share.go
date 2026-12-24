@@ -239,11 +239,21 @@ func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
 		day := store.ShareQuotaDay(now)
 		dailyUsage = map[string]any{"limit": link.DailyLimit, "used": store.GetShareDailyUsage(s.deps.DB, link.ID, day)}
 	}
+	providers, active := s.activeCaptchaProviders()
+	var capConfig any
+	for _, provider := range providers {
+		if provider["provider"] == "cap" {
+			capConfig = map[string]any{"endpoint": provider["endpoint"], "siteKey": provider["siteKey"]}
+			break
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"link":           map[string]any{"name": link.Name, "cooldownMinutes": link.CooldownMinutes},
-		"dailyUsage":     dailyUsage,
-		"captchaEnabled": false,
-		"machines":       machines,
+		"link":             map[string]any{"name": link.Name, "cooldownMinutes": link.CooldownMinutes},
+		"dailyUsage":       dailyUsage,
+		"captchaEnabled":   active,
+		"captchaProviders": providers,
+		"captcha":          capConfig,
+		"machines":         machines,
 	})
 }
 
@@ -258,11 +268,27 @@ func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		MachineKey string `json:"machineKey"`
+		MachineKey      string `json:"machineKey"`
+		CaptchaToken    string `json:"captchaToken"`
+		CaptchaProvider string `json:"captchaProvider"`
 	}
 	if err := readJSON(r, &body); err != nil || body.MachineKey == "" {
 		writeError(w, http.StatusBadRequest, "請指定要更換 IP 的機器。")
 		return
+	}
+	if enabled, _ := store.GetAppSetting(s.deps.DB, store.ShareCaptchaEnabledKey); enabled == "1" {
+		provider := strings.ToLower(strings.TrimSpace(body.CaptchaProvider))
+		if provider == "" {
+			provider = "cap"
+		}
+		if strings.TrimSpace(body.CaptchaToken) == "" {
+			writeError(w, http.StatusForbidden, "請先完成人機驗證。")
+			return
+		}
+		if err := s.verifyCaptcha(r.Context(), provider, body.CaptchaToken); err != nil {
+			writeError(w, http.StatusForbidden, "人機驗證未通過："+err.Error())
+			return
+		}
 	}
 	var target *store.ShareMachine
 	for i := range link.Machines {

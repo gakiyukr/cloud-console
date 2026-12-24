@@ -3,6 +3,7 @@ import { Link2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useParams } from 'react-router-dom'
 import { toast } from '@heroui/react/toast'
 import { readError, readJson, toastDanger } from '@/lib/api-client'
+import { CaptchaWidget } from '@/components/captcha-widget'
 
 type PublicMachine = {
   key: string
@@ -13,9 +14,13 @@ type PublicMachine = {
   cooldownUntil?: number | null
 }
 
+type CaptchaProvider = { provider: string; name: string; endpoint?: string; siteKey: string }
+
 type PublicShare = {
   link: { name: string; cooldownMinutes: number }
   dailyUsage?: { limit: number; used: number } | null
+  captchaEnabled?: boolean
+  captchaProviders?: CaptchaProvider[]
   machines: PublicMachine[]
 }
 
@@ -33,6 +38,8 @@ export default function ShareViewPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [captchaProvider, setCaptchaProvider] = useState('')
+  const [solvedCaptcha, setSolvedCaptcha] = useState<{ provider: string; token: string } | null>(null)
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/share/${encodeURIComponent(token)}/machines`, { cache: 'no-store' })
@@ -56,12 +63,21 @@ export default function ShareViewPage() {
 
   async function rotate(machine: PublicMachine) {
     if (busyKey) return
+    if (data?.captchaEnabled && !solvedCaptcha) {
+      toastDanger('請先完成人機驗證')
+      return
+    }
     setBusyKey(machine.key)
     try {
       const response = await fetch(`/api/share/${encodeURIComponent(token)}/rotate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ machineKey: machine.key }),
+        body: JSON.stringify({
+        machineKey: machine.key,
+        ...(data?.captchaEnabled && solvedCaptcha ? {
+          captchaToken: solvedCaptcha.token, captchaProvider: solvedCaptcha.provider,
+        } : {}),
+      }),
       })
       if (!response.ok) throw new Error(await readError(response))
       const { jobId } = await readJson<{ jobId: string }>(response)
@@ -73,6 +89,7 @@ export default function ShareViewPage() {
         const job = await readJson<ShareJob>(jobResp)
         if (job.status === 'success') {
           toast.success(job.publicIp ? `已更換 IP：${job.publicIp}` : '已更換公網 IP')
+          setSolvedCaptcha(null)
           await load()
           return
         }
@@ -83,6 +100,7 @@ export default function ShareViewPage() {
       throw new Error('更換 IP 逾時，請重新整理確認')
     } catch (err) {
       toastDanger(err instanceof Error ? err.message : '更換 IP 失敗')
+      setSolvedCaptcha(null)
       await load().catch(() => undefined)
     } finally {
       setBusyKey(null)
@@ -117,6 +135,27 @@ export default function ShareViewPage() {
             <p className="mt-1 text-xs text-default-500">
               今日已使用 {data.dailyUsage.used} / {data.dailyUsage.limit} 次
             </p>
+          )}
+          {data.captchaEnabled && (data.captchaProviders?.length ?? 0) > 0 && (
+            <div className="mt-4 rounded-xl border bg-white p-4">
+              {data.captchaProviders!.length > 1 && (
+                <div className="mb-2 flex flex-wrap justify-center gap-2 text-xs">
+                  {data.captchaProviders!.map(item => (
+                    <button key={item.provider} type="button"
+                      className={item.provider === (captchaProvider || data.captchaProviders![0].provider) ? 'font-semibold underline' : 'text-default-500'}
+                      onClick={() => { setCaptchaProvider(item.provider); setSolvedCaptcha(null) }}>
+                      {item.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <CaptchaWidget
+                provider={data.captchaProviders!.find(item => item.provider === (captchaProvider || data.captchaProviders![0].provider))!}
+                onSolve={token => setSolvedCaptcha({ provider: captchaProvider || data.captchaProviders![0].provider, token })}
+                onReset={() => setSolvedCaptcha(null)}
+              />
+              {solvedCaptcha && <p className="mt-1 text-center text-xs text-success-600">驗證完成</p>}
+            </div>
           )}
         </div>
 

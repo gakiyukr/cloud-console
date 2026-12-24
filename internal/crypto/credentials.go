@@ -19,6 +19,8 @@ const (
 	ProxyPasswordAAD = "aws-console-proxy-password:v1"
 	// DDNSTokenAAD 與舊版 Cloudflare DDNS Token 密文相容。
 	DDNSTokenAAD = "aws-console-ddns-token:v1"
+	// CaptchaSecretAAD 與舊版人機驗證密鑰密文相容。
+	CaptchaSecretAAD = "aws-console-captcha-secret:v1"
 )
 
 // DecodeKey 解析 Base64 主金鑰，必須剛好 32 bytes。
