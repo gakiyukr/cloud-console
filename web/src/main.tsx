@@ -21,6 +21,7 @@ import SettingsPage from './pages/Settings'
 import Ec2NewPage from './pages/Ec2New'
 import LightsailNewPage from './pages/LightsailNew'
 import InstancesNewPage from './pages/InstancesNew'
+import WavelengthPage from './pages/Wavelength'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -52,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/lightsail" element={<LightsailPage />} />
           <Route path="/lightsail/new" element={<LightsailNewPage />} />
+          <Route path="/wavelength" element={<WavelengthPage />} />
           <Route path="/security-groups" element={<SecurityGroupsPage />} />
           <Route path="/instances" element={<InstancesPage />} />
           <Route path="/instances/new" element={<InstancesNewPage />} />

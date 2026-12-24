@@ -83,6 +83,22 @@ func (f *fakeAWS) ListLightsailBlueprints(ctx context.Context, region string) ([
 func (f *fakeAWS) ListLightsailBundles(ctx context.Context, region string) ([]map[string]any, error) {
 	return []map[string]any{{"bundleId": "nano_3_0", "name": "Nano"}}, nil
 }
+func (f *fakeAWS) ListWavelengthZones(ctx context.Context, region string) ([]aws.WavelengthZone, error) {
+	return []aws.WavelengthZone{{Zone: "us-east-1-wl1-nyc-wlz-1", Region: region, State: "available"}}, nil
+}
+func (f *fakeAWS) ListWavelengthInstanceTypes(ctx context.Context, region, zone string) ([]string, error) {
+	return []string{"t3.medium"}, nil
+}
+func (f *fakeAWS) ListWavelengthSubnets(ctx context.Context, region, vpcID, zone string) ([]map[string]any, error) {
+	return []map[string]any{{"id": "subnet-wl1", "cidrBlock": "10.0.1.0/26", "zone": zone}}, nil
+}
+func (f *fakeAWS) InitializeWavelengthZone(ctx context.Context, region, zone, vpcID string) (*aws.WavelengthInitResult, error) {
+	return &aws.WavelengthInitResult{Zone: zone, SubnetID: "subnet-wl1", CarrierGatewayID: "cagw-1", RouteTableID: "rtb-1", SecurityGroupID: "sg-1"}, nil
+}
+func (f *fakeAWS) DeployWavelength(ctx context.Context, region, zone, vpcID, subnetID, osValue, instanceType string, credential aws.Credential, progress func(stage, message string)) (*aws.WavelengthDeployResult, error) {
+	f.actions = append(f.actions, "deploy-wavelength:"+zone)
+	return &aws.WavelengthDeployResult{InstanceID: "i-wl1", State: "running", CarrierIP: "155.146.1.1", SubnetID: subnetID, InstanceType: instanceType, Ready: true, Warnings: []string{}}, nil
+}
 func (f *fakeAWS) DeployLightsail(ctx context.Context, region, blueprintID, bundleID, instanceName string, credential aws.Credential, enableIPv6 bool, progress func(stage, message string)) (*aws.LightsailDeployResult, error) {
 	f.actions = append(f.actions, "deploy-lightsail:"+instanceName)
 	return &aws.LightsailDeployResult{InstanceID: instanceName, InstanceName: instanceName, Region: region, PublicIP: "203.0.113.40", Ready: true, Warnings: []string{}}, nil

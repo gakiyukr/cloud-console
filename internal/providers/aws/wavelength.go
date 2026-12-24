@@ -1,0 +1,297 @@
+// AWS Wavelength：Zone 初始化、實例類型與建機。
+package aws
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+)
+
+type WavelengthZone struct {
+	Zone   string `json:"zone"`
+	Region string `json:"region"`
+	Group  string `json:"group"`
+	State  string `json:"state"`
+}
+
+type WavelengthInitResult struct {
+	Zone             string `json:"zone"`
+	SubnetID         string `json:"subnet_id"`
+	CarrierGatewayID string `json:"carrier_gateway_id"`
+	RouteTableID     string `json:"route_table_id"`
+	SecurityGroupID  string `json:"security_group_id"`
+}
+
+type WavelengthDeployResult struct {
+	InstanceID      string   `json:"instance_id"`
+	State           string   `json:"state"`
+	CarrierIP       string   `json:"carrier_ip"`
+	PrivateIP       string   `json:"private_ip_address"`
+	PrivateDNS      string   `json:"private_dns_name"`
+	SubnetID        string   `json:"subnet_id"`
+	SecurityGroupID string   `json:"security_group_id"`
+	InstanceType    string   `json:"instance_type"`
+	Username        string   `json:"username"`
+	CredentialType  string   `json:"credential_type"`
+	Ready           bool     `json:"ready"`
+	Warnings        []string `json:"warnings"`
+}
+
+func (p *Provider) ListWavelengthZones(ctx context.Context, region string) ([]WavelengthZone, error) {
+	client := p.ec2Client(region)
+	response, err := client.DescribeAvailabilityZones(ctx, &ec2.DescribeAvailabilityZonesInput{
+		Filters: []ec2types.Filter{
+			{Name: aws.String("zone-type"), Values: []string{"wavelength-zone"}},
+			{Name: aws.String("state"), Values: []string{"available"}},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []WavelengthZone{}
+	for _, zone := range response.AvailabilityZones {
+		out = append(out, WavelengthZone{
+			Zone: aws.ToString(zone.ZoneName), Region: aws.ToString(zone.RegionName),
+			Group: aws.ToString(zone.GroupName), State: string(zone.State),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Zone < out[j].Zone })
+	return out, nil
+}
+
+func (p *Provider) ListWavelengthInstanceTypes(ctx context.Context, region, zone string) ([]string, error) {
+	client := p.ec2Client(region)
+	response, err := client.DescribeInstanceTypeOfferings(ctx, &ec2.DescribeInstanceTypeOfferingsInput{
+		LocationType: ec2types.LocationTypeAvailabilityZone,
+		Filters:      []ec2types.Filter{{Name: aws.String("location"), Values: []string{zone}}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, offering := range response.InstanceTypeOfferings {
+		if value := string(offering.InstanceType); value != "" {
+			out = append(out, value)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (p *Provider) ListWavelengthSubnets(ctx context.Context, region, vpcID, zone string) ([]map[string]any, error) {
+	client := p.ec2Client(region)
+	filters := []ec2types.Filter{{Name: aws.String("vpc-id"), Values: []string{vpcID}}}
+	if zone != "" {
+		filters = append(filters, ec2types.Filter{Name: aws.String("availability-zone"), Values: []string{zone}})
+	}
+	response, err := client.DescribeSubnets(ctx, &ec2.DescribeSubnetsInput{Filters: filters})
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, subnet := range response.Subnets {
+		out = append(out, map[string]any{
+			"id": aws.ToString(subnet.SubnetId), "name": aws.ToString(subnet.AvailabilityZone),
+			"cidrBlock": aws.ToString(subnet.CidrBlock), "zone": aws.ToString(subnet.AvailabilityZone),
+		})
+	}
+	return out, nil
+}
+
+// InitializeWavelengthZone 建立 Wavelength 子網、Carrier Gateway、路由表與安全群組。
+func (p *Provider) InitializeWavelengthZone(ctx context.Context, region, zone, vpcID string) (*WavelengthInitResult, error) {
+	client := p.ec2Client(region)
+	subnets, err := p.ListWavelengthSubnets(ctx, region, vpcID, zone)
+	if err != nil {
+		return nil, err
+	}
+	subnetID := ""
+	if len(subnets) > 0 {
+		subnetID = subnets[0]["id"].(string)
+	} else {
+		cidr, err := availableIPv4Subnet(ctx, client, vpcID)
+		if err != nil {
+			return nil, err
+		}
+		created, err := client.CreateSubnet(ctx, &ec2.CreateSubnetInput{
+			VpcId: aws.String(vpcID), CidrBlock: aws.String(cidr), AvailabilityZone: aws.String(zone),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("建立 Wavelength 子網失敗: %w", err)
+		}
+		subnetID = aws.ToString(created.Subnet.SubnetId)
+	}
+	carrierGatewayID, err := ensureCarrierGateway(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	routeTableID, err := ensureWavelengthRouteTable(ctx, client, vpcID, subnetID, carrierGatewayID)
+	if err != nil {
+		return nil, err
+	}
+	securityGroupID, err := ensureDeploySecurityGroup(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	return &WavelengthInitResult{
+		Zone: zone, SubnetID: subnetID, CarrierGatewayID: carrierGatewayID,
+		RouteTableID: routeTableID, SecurityGroupID: securityGroupID,
+	}, nil
+}
+
+func ensureCarrierGateway(ctx context.Context, client *ec2.Client, vpcID string) (string, error) {
+	response, err := client.DescribeCarrierGateways(ctx, &ec2.DescribeCarrierGatewaysInput{
+		Filters: []ec2types.Filter{{Name: aws.String("vpc-id"), Values: []string{vpcID}}},
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, gateway := range response.CarrierGateways {
+		if id := aws.ToString(gateway.CarrierGatewayId); id != "" {
+			return id, nil
+		}
+	}
+	created, err := client.CreateCarrierGateway(ctx, &ec2.CreateCarrierGatewayInput{VpcId: aws.String(vpcID)})
+	if err != nil {
+		return "", fmt.Errorf("建立 Carrier Gateway 失敗: %w", err)
+	}
+	gatewayID := aws.ToString(created.CarrierGateway.CarrierGatewayId)
+	for attempt := 0; attempt < 20; attempt++ {
+		if gatewayID == "" {
+			break
+		}
+		probe, err := client.DescribeCarrierGateways(ctx, &ec2.DescribeCarrierGatewaysInput{CarrierGatewayIds: []string{gatewayID}})
+		if err == nil && len(probe.CarrierGateways) > 0 && string(probe.CarrierGateways[0].State) == "available" {
+			break
+		}
+		time.Sleep(3 * time.Second)
+	}
+	return gatewayID, nil
+}
+
+func ensureWavelengthRouteTable(ctx context.Context, client *ec2.Client, vpcID, subnetID, carrierGatewayID string) (string, error) {
+	tables, err := client.DescribeRouteTables(ctx, &ec2.DescribeRouteTablesInput{
+		Filters: []ec2types.Filter{{Name: aws.String("association.subnet-id"), Values: []string{subnetID}}},
+	})
+	if err != nil {
+		return "", err
+	}
+	routeTableID := ""
+	if len(tables.RouteTables) > 0 {
+		routeTableID = aws.ToString(tables.RouteTables[0].RouteTableId)
+	} else {
+		created, err := client.CreateRouteTable(ctx, &ec2.CreateRouteTableInput{VpcId: aws.String(vpcID)})
+		if err != nil {
+			return "", fmt.Errorf("建立路由表失敗: %w", err)
+		}
+		routeTableID = aws.ToString(created.RouteTable.RouteTableId)
+		if _, err := client.AssociateRouteTable(ctx, &ec2.AssociateRouteTableInput{
+			RouteTableId: aws.String(routeTableID), SubnetId: aws.String(subnetID),
+		}); err != nil {
+			return "", fmt.Errorf("關聯路由表失敗: %w", err)
+		}
+	}
+	if _, err := client.CreateRoute(ctx, &ec2.CreateRouteInput{
+		RouteTableId: aws.String(routeTableID), DestinationCidrBlock: aws.String("0.0.0.0/0"),
+		CarrierGatewayId: aws.String(carrierGatewayID),
+	}); err != nil && !strings.Contains(err.Error(), "RouteAlreadyExists") {
+		return "", fmt.Errorf("建立 Carrier Gateway 路由失敗: %w", err)
+	}
+	return routeTableID, nil
+}
+
+// DeployWavelength 在指定 Wavelength Zone 建立執行個體並配置 Carrier IP。
+func (p *Provider) DeployWavelength(ctx context.Context, region, zone, vpcID, subnetID, osValue, instanceType string, credential Credential, progress func(stage, message string)) (*WavelengthDeployResult, error) {
+	client := p.ec2Client(region)
+	report := func(stage, message string) {
+		if progress != nil {
+			progress(stage, message)
+		}
+	}
+	def, ok := osDefinition(osValue)
+	if !ok {
+		return nil, fmt.Errorf("不支援的作業系統: %s", osValue)
+	}
+	report("validating", "驗證 Zone 與映像…")
+	image, _, err := resolveDeployImage(ctx, client, def)
+	if err != nil {
+		return nil, err
+	}
+	securityGroupID, err := ensureDeploySecurityGroup(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	report("resources_ready", "準備 Carrier IP 與網路…")
+	carrierGatewayID, err := ensureCarrierGateway(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ensureWavelengthRouteTable(ctx, client, vpcID, subnetID, carrierGatewayID); err != nil {
+		return nil, err
+	}
+	userData := buildDeployCloudInit(credential)
+	report("instance_launched", "送出 RunInstances…")
+	output, err := client.RunInstances(ctx, &ec2.RunInstancesInput{
+		ImageId: image.ImageId, InstanceType: ec2types.InstanceType(instanceType),
+		MinCount: aws.Int32(1), MaxCount: aws.Int32(1),
+		UserData: aws.String(base64.StdEncoding.EncodeToString([]byte(userData))),
+		NetworkInterfaces: []ec2types.InstanceNetworkInterfaceSpecification{{
+			DeviceIndex: aws.Int32(0), SubnetId: aws.String(subnetID),
+			Groups: []string{securityGroupID}, AssociateCarrierIpAddress: aws.Bool(true),
+		}},
+		TagSpecifications: []ec2types.TagSpecification{{
+			ResourceType: ec2types.ResourceTypeInstance,
+			Tags:         []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("cloud-console-" + zone)}},
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Wavelength 執行個體啟動失敗: %w", err)
+	}
+	if len(output.Instances) == 0 {
+		return nil, fmt.Errorf("Wavelength 執行個體啟動失敗：未回傳執行個體")
+	}
+	instanceID := aws.ToString(output.Instances[0].InstanceId)
+	result := &WavelengthDeployResult{
+		InstanceID: instanceID, SubnetID: subnetID, SecurityGroupID: securityGroupID,
+		InstanceType: instanceType, Username: "root", CredentialType: credential.Type,
+		State: "pending", Warnings: []string{},
+	}
+	report("waiting_for_running", "等待執行個體 running…")
+	var instance ec2types.Instance
+	for attempt := 0; attempt < 40; attempt++ {
+		time.Sleep(3 * time.Second)
+		current, err := describeEC2Instance(ctx, client, instanceID)
+		if err != nil {
+			continue
+		}
+		instance = current
+		if current.State != nil && current.State.Name == ec2types.InstanceStateNameRunning {
+			break
+		}
+	}
+	if instance.State == nil || instance.State.Name != ec2types.InstanceStateNameRunning {
+		result.State = "pending"
+		result.Warnings = append(result.Warnings, "等待 running 逾時")
+		return result, nil
+	}
+	result.State = "running"
+	result.PrivateIP = aws.ToString(instance.PrivateIpAddress)
+	result.PrivateDNS = aws.ToString(instance.PrivateDnsName)
+	for _, nic := range instance.NetworkInterfaces {
+		if nic.Association != nil {
+			if carrier := aws.ToString(nic.Association.CarrierIp); carrier != "" {
+				result.CarrierIP = carrier
+			}
+		}
+	}
+	result.Ready = true
+	report("completed", "部署完成")
+	return result, nil
+}

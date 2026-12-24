@@ -1,0 +1,201 @@
+// AWS Wavelength Zone 查詢、初始化與建機。
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/gakiyukr/cloud-console/internal/providers/aws"
+	"github.com/gakiyukr/cloud-console/internal/store"
+)
+
+func (s *Server) wavelengthAWS(w http.ResponseWriter, r *http.Request) (*store.AWSAccount, AWSClient, string, bool) {
+	accountID, err := parseOptionalID(r.URL.Query().Get("account_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
+		return nil, nil, "", false
+	}
+	account, client, err := s.awsFor(r.Context(), accountID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, nil, "", false
+	}
+	region := strings.TrimSpace(r.URL.Query().Get("region"))
+	if !ociRegionPattern.MatchString(region) {
+		writeError(w, http.StatusBadRequest, "地區格式無效")
+		return nil, nil, "", false
+	}
+	return account, client, region, true
+}
+
+func (s *Server) handleWavelengthZones(w http.ResponseWriter, r *http.Request) {
+	_, client, region, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	zones, err := client.ListWavelengthZones(r.Context(), region)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取 Wavelength Zone 失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"zones": zones})
+}
+
+func (s *Server) handleWavelengthInstanceTypes(w http.ResponseWriter, r *http.Request) {
+	_, client, region, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	zone := strings.TrimSpace(r.URL.Query().Get("zone"))
+	if zone == "" {
+		writeError(w, http.StatusBadRequest, "請提供 zone")
+		return
+	}
+	types, err := client.ListWavelengthInstanceTypes(r.Context(), region, zone)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取執行個體類型失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instanceTypes": types})
+}
+
+func (s *Server) handleWavelengthSubnets(w http.ResponseWriter, r *http.Request) {
+	_, client, region, ok := s.wavelengthAWS(w, r)
+	if !ok {
+		return
+	}
+	vpcID := strings.TrimSpace(r.URL.Query().Get("vpc_id"))
+	if !strings.HasPrefix(vpcID, "vpc-") {
+		writeError(w, http.StatusBadRequest, "VPC ID 格式無效")
+		return
+	}
+	subnets, err := client.ListWavelengthSubnets(r.Context(), region, vpcID, strings.TrimSpace(r.URL.Query().Get("zone")))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "讀取子網失敗: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subnets": subnets})
+}
+
+func (s *Server) handleWavelengthInit(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AccountID int64  `json:"account_id"`
+		Region    string `json:"region"`
+		Zone      string `json:"zone"`
+		VPCID     string `json:"vpc_id"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "請求內容無效。")
+		return
+	}
+	if !ociRegionPattern.MatchString(strings.TrimSpace(body.Region)) || strings.TrimSpace(body.Zone) == "" || !strings.HasPrefix(body.VPCID, "vpc-") {
+		writeError(w, http.StatusBadRequest, "Region／Zone／VPC 參數無效")
+		return
+	}
+	accountPtr := body.AccountID
+	account, client, err := s.awsFor(r.Context(), &accountPtr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	result, err := client.InitializeWavelengthZone(r.Context(), strings.TrimSpace(body.Region), strings.TrimSpace(body.Zone), body.VPCID)
+	if err != nil {
+		detail := err.Error()
+		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+			Action: "init_zone", AWSAccountID: &account.ID, Region: &body.Region, Status: "failure", Detail: &detail,
+		})
+		writeError(w, http.StatusBadGateway, "Zone 初始化失敗: "+err.Error())
+		return
+	}
+	raw, _ := json.Marshal(map[string]any{"zone": result.Zone, "subnet_id": result.SubnetID})
+	detail := string(raw)
+	_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+		Action: "init_zone", AWSAccountID: &account.ID, Region: &body.Region, Status: "success", Detail: &detail,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result, "message": "Zone 已初始化。"})
+}
+
+func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AccountID      int64  `json:"account_id"`
+		Region         string `json:"region"`
+		Zone           string `json:"zone"`
+		VPCID          string `json:"vpc_id"`
+		SubnetID       string `json:"subnet_id"`
+		OS             string `json:"os"`
+		InstanceType   string `json:"instance_type"`
+		CredentialType string `json:"credential_type"`
+		SSHKeyID       int64  `json:"ssh_key_id"`
+		RootPassword   string `json:"root_password"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "請求內容無效。")
+		return
+	}
+	if !ociRegionPattern.MatchString(strings.TrimSpace(body.Region)) || strings.TrimSpace(body.Zone) == "" ||
+		!strings.HasPrefix(body.VPCID, "vpc-") || !strings.HasPrefix(body.SubnetID, "subnet-") ||
+		strings.TrimSpace(body.OS) == "" || strings.TrimSpace(body.InstanceType) == "" {
+		writeError(w, http.StatusBadRequest, "Region／Zone／VPC／子網／OS／類型為必填")
+		return
+	}
+	credential := aws.Credential{Type: strings.ToLower(strings.TrimSpace(body.CredentialType))}
+	switch credential.Type {
+	case "ssh_key":
+		key, err := store.GetSSHPublicKey(s.deps.DB, body.SSHKeyID)
+		if err != nil || key == nil {
+			writeError(w, http.StatusBadRequest, "找不到指定的 SSH 公鑰。")
+			return
+		}
+		credential.Keys = []string{key.PublicKey}
+	case "password":
+		if len(body.RootPassword) < 8 || len(body.RootPassword) > 128 {
+			writeError(w, http.StatusBadRequest, "root 密碼長度須為 8-128")
+			return
+		}
+		credential.Password = body.RootPassword
+	default:
+		writeError(w, http.StatusBadRequest, "登入憑證類型無效。")
+		return
+	}
+	accountPtr := body.AccountID
+	account, client, err := s.awsFor(r.Context(), &accountPtr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stream := newSSEStream(w)
+	result, deployErr := client.DeployWavelength(r.Context(), strings.TrimSpace(body.Region), strings.TrimSpace(body.Zone),
+		body.VPCID, body.SubnetID, strings.TrimSpace(body.OS), strings.TrimSpace(body.InstanceType), credential,
+		func(stage, message string) { stream.progress(stage, message) })
+	if deployErr != nil {
+		detail := deployErr.Error()
+		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+			Action: "deploy_wavelength", AWSAccountID: &account.ID, Region: &body.Region, Status: "failure", Detail: &detail,
+		})
+		stream.failure("Wavelength 部署失敗：" + deployErr.Error())
+		return
+	}
+	management := map[string]any{"registered": false}
+	if machineID, err := store.CreateMachine(s.deps.DB, store.Machine{
+		AWSAccountID: &account.ID, Region: body.Region, InstanceID: result.InstanceID,
+		Name: body.Zone + "-" + result.InstanceID, Platform: "ec2", IsWavelength: true,
+	}); err == nil {
+		management["registered"] = true
+		management["machineId"] = machineID
+	}
+	stream.result(map[string]any{
+		"instance_id": result.InstanceID, "state": result.State, "carrier_ip": result.CarrierIP,
+		"private_ip_address": result.PrivateIP, "private_dns_name": result.PrivateDNS,
+		"subnet_id": result.SubnetID, "security_group_id": result.SecurityGroupID,
+		"instance_type": result.InstanceType, "username": result.Username,
+		"credential_type": result.CredentialType, "ready": result.Ready,
+		"warnings": result.Warnings, "management": management,
+	})
+	raw, _ := json.Marshal(map[string]any{"instance_id": result.InstanceID, "carrier_ip": result.CarrierIP})
+	detail := string(raw)
+	_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+		Action: "deploy_wavelength", AWSAccountID: &account.ID, Region: &body.Region,
+		InstanceID: &result.InstanceID, Status: "success", Detail: &detail,
+	})
+}
