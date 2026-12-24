@@ -15,7 +15,7 @@
 
 ### 尚未包含（M3 後續）
 
-EC2/Lightsail/OCI 部署與 SSE、EC2 VPC／安全組／ENI／Wavelength、OCI 網路／IAM／租戶／監控／成本／保留 IP、換 IP／IPv6／防火牆／root 密碼、分享連結、DDNS、Captcha、代理池、SSH 公鑰。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
+EC2/Lightsail/OCI 部署與 SSE、EC2 VPC／安全組／ENI／Wavelength、OCI 網路／IAM／租戶／監控／成本／保留 IP、換 IP／IPv6／EC2 安全組防火牆／root 密碼、分享連結、DDNS、Captcha、代理池、SSH 公鑰。Lightsail 防火牆已於 M3.1 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 
