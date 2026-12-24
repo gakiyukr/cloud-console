@@ -202,8 +202,44 @@ function runSql(database, local, sql, label) {
   }
 }
 
+// 唯讀查詢使用 --command：wrangler 的 --file 模式只回傳「Total queries
+// executed」摘要，不含 SELECT 結果，不能拿來檢查 schema。
+function runQuery(database, local, sql, label) {
+  if (!existsSync(WRANGLER_BIN)) {
+    fail(`找不到 wrangler：${WRANGLER_BIN}`);
+  }
+  const result = spawnSync(
+    process.execPath,
+    [
+      WRANGLER_BIN,
+      "d1",
+      "execute",
+      database,
+      local ? "--local" : "--remote",
+      "--command",
+      sql,
+      "--json",
+    ],
+    {
+      cwd: NEXT_APP_ROOT,
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+      maxBuffer: 10 * 1024 * 1024,
+    },
+  );
+  if (result.error) {
+    fail(`${label}失敗：${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-4).join("\n");
+    fail(`${label}失敗（exit ${result.status}）${detail ? `\n${detail}` : ""}`);
+  }
+  return String(result.stdout || "").trim();
+}
+
 function assertSchema(database, local) {
-  const stdout = runSql(
+  const stdout = runQuery(
     database,
     local,
     "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('emergency_login_tokens','auth_audit_log','auth_sessions','oidc_auth_states','sso_config');",
