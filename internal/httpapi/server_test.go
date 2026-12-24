@@ -273,6 +273,20 @@ func (f *fakeOCI) QueryLimits(ctx context.Context, region, compartment, service 
 		Services: []string{"compute"}, Warnings: []string{},
 	}, nil
 }
+func (f *fakeOCI) ListCreateOptions(ctx context.Context, region, compartment string) (*oci.CreateOptions, error) {
+	return &oci.CreateOptions{
+		AvailabilityDomains: []string{"AD-1"},
+		Shapes:              []oci.ShapeOption{{Shape: "VM.Standard.A1.Flex", OCPUs: 4, MemoryInGBs: 24, IsFlex: true}},
+		Networks:            []oci.NetworkOption{{VcnID: "ocid1.vcn.oc1..v", VcnName: "main", Subnets: []oci.SubnetOption{{ID: "ocid1.subnet.oc1..s", DisplayName: "subnet"}}}},
+	}, nil
+}
+func (f *fakeOCI) ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error) {
+	return []map[string]any{{"id": "ocid1.image.oc1..i", "displayName": "Oracle Linux 9", "os": "Oracle Linux", "osVersion": "9"}}, nil
+}
+func (f *fakeOCI) LaunchInstance(ctx context.Context, region string, input oci.LaunchInput) (*oci.Instance, error) {
+	f.actions = append(f.actions, "oci:launch:"+input.DisplayName)
+	return &oci.Instance{ID: "ocid1.instance.oc1..new", DisplayName: input.DisplayName, LifecycleState: "PROVISIONING", Shape: input.Shape, Region: region}, nil
+}
 func (f *fakeOCI) GetTenancy(ctx context.Context, region string) (*oci.Tenancy, error) {
 	return &oci.Tenancy{ID: "ocid1.tenancy.oc1..t", Name: "test-tenancy", HomeRegionKey: "FRA"}, nil
 }

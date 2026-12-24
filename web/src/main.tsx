@@ -20,6 +20,7 @@ import DDnsPage from './pages/DDns'
 import SettingsPage from './pages/Settings'
 import Ec2NewPage from './pages/Ec2New'
 import LightsailNewPage from './pages/LightsailNew'
+import InstancesNewPage from './pages/InstancesNew'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -53,6 +54,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/lightsail/new" element={<LightsailNewPage />} />
           <Route path="/security-groups" element={<SecurityGroupsPage />} />
           <Route path="/instances" element={<InstancesPage />} />
+          <Route path="/instances/new" element={<InstancesNewPage />} />
           <Route path="/network" element={<NetworkPage />} />
           <Route path="/reserved-ips" element={<ReservedIPsPage />} />
           <Route path="/observability" element={<ObservabilityPage />} />
