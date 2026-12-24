@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
@@ -59,6 +60,9 @@ type Deps struct {
 // Server 是 HTTP 處理器。
 type Server struct {
 	deps Deps
+
+	shareMu   sync.Mutex
+	shareJobs map[string]*shareJob
 }
 
 type sessionKey struct{}
@@ -68,7 +72,7 @@ func New(deps Deps) http.Handler {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	s := &Server{deps: deps}
+	s := &Server{deps: deps, shareJobs: map[string]*shareJob{}}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)
@@ -106,6 +110,15 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))
 	mux.HandleFunc("POST /api/instances/{id}/action", s.mutation(s.handleInstanceAction))
 	mux.HandleFunc("GET /api/logs", s.protected(s.handleLogs))
+
+	// 分享連結（管理需登入；公開端點 token 即憑證）
+	mux.HandleFunc("GET /api/share-links", s.protected(s.handleShareLinksList))
+	mux.HandleFunc("POST /api/share-links", s.mutation(s.handleShareLinkCreate))
+	mux.HandleFunc("PATCH /api/share-links/{id}", s.mutation(s.handleShareLinkUpdate))
+	mux.HandleFunc("DELETE /api/share-links/{id}", s.mutation(s.handleShareLinkDelete))
+	mux.HandleFunc("GET /api/share/{token}/machines", s.handleShareMachines)
+	mux.HandleFunc("POST /api/share/{token}/rotate", s.handleShareRotate)
+	mux.HandleFunc("GET /api/share/{token}/job/{jobId}", s.handleShareJob)
 
 	// 阿里雲守護（M2）：與 console 共用 session，資料在獨立 guard home。
 	mux.HandleFunc("GET /api/guard/status", s.protected(s.handleGuardStatus))

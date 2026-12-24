@@ -24,17 +24,34 @@ import (
 type fakeAWS struct {
 	actions       []string
 	firewallRules []aws.FirewallRule
+	ec2State      string
+	ec2IP         string
 }
 
 func (f *fakeAWS) DescribeEC2(ctx context.Context, region string, ids []string) (map[string]aws.EC2Instance, error) {
+	state := f.ec2State
+	if state == "" {
+		state = "running"
+	}
+	ip := f.ec2IP
+	if ip == "" {
+		ip = "203.0.113.10"
+	}
 	out := map[string]aws.EC2Instance{}
 	for _, id := range ids {
-		out[id] = aws.EC2Instance{ID: id, State: "running", PublicIP: "203.0.113.10", Region: region}
+		out[id] = aws.EC2Instance{ID: id, State: state, PublicIP: ip, Region: region}
 	}
 	return out, nil
 }
 func (f *fakeAWS) EC2Action(ctx context.Context, region, id, action string) error {
 	f.actions = append(f.actions, "ec2:"+action)
+	switch action {
+	case "stop":
+		f.ec2State = "stopped"
+	case "start":
+		f.ec2State = "running"
+		f.ec2IP = "198.51.100.20"
+	}
 	return nil
 }
 func (f *fakeAWS) ListLightsail(ctx context.Context, region string) ([]aws.LightsailInstance, error) {

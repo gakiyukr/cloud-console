@@ -38,20 +38,32 @@ func Migrate(conn *sql.DB) error {
 	if err := conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version >= 1 {
-		return nil
+	steps := []struct {
+		version int
+		file    string
+	}{
+		{1, "migrations/0001_init.sql"},
+		{2, "migrations/0002_share.sql"},
 	}
-	script, err := migrations.ReadFile("migrations/0001_init.sql")
-	if err != nil {
-		return err
-	}
-	for _, statement := range splitStatements(string(script)) {
-		if _, err := conn.Exec(statement); err != nil {
-			return fmt.Errorf("套用 migration 失敗: %w", err)
+	for _, step := range steps {
+		if version >= step.version {
+			continue
 		}
+		script, err := migrations.ReadFile(step.file)
+		if err != nil {
+			return err
+		}
+		for _, statement := range splitStatements(string(script)) {
+			if _, err := conn.Exec(statement); err != nil {
+				return fmt.Errorf("套用 migration %d 失敗: %w", step.version, err)
+			}
+		}
+		if _, err := conn.Exec(fmt.Sprintf("PRAGMA user_version = %d", step.version)); err != nil {
+			return err
+		}
+		version = step.version
 	}
-	_, err = conn.Exec("PRAGMA user_version = 1")
-	return err
+	return nil
 }
 
 // splitStatements 以分號切分 SQL；migration 內沒有含分號的字串常值。

@@ -69,6 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/logs", label: "操作日誌", icon: ScrollText },
       { href: "/accounts", label: "帳號管理", icon: KeyRound },
+      { href: "/share", label: "分享連結", icon: Share2 },
     ],
   },
 ];

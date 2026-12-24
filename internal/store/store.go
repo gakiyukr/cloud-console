@@ -706,3 +706,213 @@ func boolInt(v bool) int {
 func nowText() string {
 	return time.Now().UTC().Format("2006-01-02 15:04:05")
 }
+
+// ---------- Share links ----------
+
+type ShareLink struct {
+	ID              int64          `json:"id"`
+	Name            string         `json:"name"`
+	Token           string         `json:"token"`
+	CooldownMinutes int            `json:"cooldownMinutes"`
+	DailyLimit      int            `json:"dailyLimit"`
+	Enabled         bool           `json:"enabled"`
+	CreatedAt       string         `json:"createdAt"`
+	UpdatedAt       string         `json:"updatedAt"`
+	LastUsedAt      *string        `json:"lastUsedAt"`
+	Machines        []ShareMachine `json:"machines"`
+}
+
+type ShareMachine struct {
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	InstanceID      string `json:"-"`
+	Region          string `json:"-"`
+	Platform        string `json:"-"`
+	LastTriggeredAt *int64 `json:"lastTriggeredAt"`
+}
+
+func ListShareLinks(conn *sql.DB) ([]ShareLink, error) {
+	rows, err := conn.Query(`SELECT id, name, token, cooldown_minutes, daily_limit, enabled,
+		created_at, updated_at, last_used_at FROM share_links ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShareLink
+	for rows.Next() {
+		var link ShareLink
+		var enabled int
+		if err := rows.Scan(&link.ID, &link.Name, &link.Token, &link.CooldownMinutes, &link.DailyLimit, &enabled,
+			&link.CreatedAt, &link.UpdatedAt, &link.LastUsedAt); err != nil {
+			return nil, err
+		}
+		link.Enabled = enabled != 0
+		link.Machines, _ = listShareMachines(conn, link.ID)
+		out = append(out, link)
+	}
+	return out, rows.Err()
+}
+
+func GetShareLinkByToken(conn *sql.DB, token string) (*ShareLink, error) {
+	row := conn.QueryRow(`SELECT id, name, token, cooldown_minutes, daily_limit, enabled,
+		created_at, updated_at, last_used_at FROM share_links WHERE token = ?`, token)
+	link, err := scanShareLink(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	link.Machines, _ = listShareMachines(conn, link.ID)
+	return &link, nil
+}
+
+func GetShareLink(conn *sql.DB, id int64) (*ShareLink, error) {
+	row := conn.QueryRow(`SELECT id, name, token, cooldown_minutes, daily_limit, enabled,
+		created_at, updated_at, last_used_at FROM share_links WHERE id = ?`, id)
+	link, err := scanShareLink(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	link.Machines, _ = listShareMachines(conn, link.ID)
+	return &link, nil
+}
+
+func scanShareLink(row rowScanner) (ShareLink, error) {
+	var link ShareLink
+	var enabled int
+	err := row.Scan(&link.ID, &link.Name, &link.Token, &link.CooldownMinutes, &link.DailyLimit, &enabled,
+		&link.CreatedAt, &link.UpdatedAt, &link.LastUsedAt)
+	link.Enabled = enabled != 0
+	return link, err
+}
+
+func listShareMachines(conn *sql.DB, linkID int64) ([]ShareMachine, error) {
+	rows, err := conn.Query(`SELECT m.id, m.name, m.instance_id, m.region, m.platform, b.last_triggered_at
+		FROM share_link_machines b JOIN machines m ON m.id = b.machine_id
+		WHERE b.share_link_id = ? ORDER BY m.id`, linkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShareMachine
+	for rows.Next() {
+		var item ShareMachine
+		if err := rows.Scan(&item.ID, &item.Name, &item.InstanceID, &item.Region, &item.Platform, &item.LastTriggeredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func CreateShareLink(conn *sql.DB, name, token string, cooldown, dailyLimit int, machineIDs []int64) (int64, error) {
+	tx, err := conn.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO share_links (name, token, cooldown_minutes, daily_limit, enabled)
+		VALUES (?, ?, ?, ?, 1)`, name, token, cooldown, dailyLimit)
+	if err != nil {
+		return 0, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	for _, machineID := range machineIDs {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO share_link_machines (share_link_id, machine_id) VALUES (?, ?)`, id, machineID); err != nil {
+			return 0, err
+		}
+	}
+	return id, tx.Commit()
+}
+
+func UpdateShareLink(conn *sql.DB, id int64, name string, cooldown, dailyLimit int, enabled bool, machineIDs []int64) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE share_links SET name = ?, cooldown_minutes = ?, daily_limit = ?, enabled = ?,
+		updated_at = datetime('now') WHERE id = ?`, name, cooldown, dailyLimit, boolInt(enabled), id); err != nil {
+		return err
+	}
+	if machineIDs != nil {
+		if _, err := tx.Exec(`DELETE FROM share_link_machines WHERE share_link_id = ?`, id); err != nil {
+			return err
+		}
+		for _, machineID := range machineIDs {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO share_link_machines (share_link_id, machine_id) VALUES (?, ?)`, id, machineID); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+func DeleteShareLink(conn *sql.DB, id int64) error {
+	_, err := conn.Exec(`DELETE FROM share_links WHERE id = ?`, id)
+	return err
+}
+
+// ValidateMachineIDs 回傳不存在的機器 ID，供建立/更新分享連結時檢查。
+func ValidateMachineIDs(conn *sql.DB, ids []int64) ([]int64, error) {
+	var missing []int64
+	for _, id := range ids {
+		var exists int
+		if err := conn.QueryRow(`SELECT 1 FROM machines WHERE id = ?`, id).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				missing = append(missing, id)
+				continue
+			}
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+// ClaimShareCooldown 以條件式 UPDATE 原子搶佔「連結×機器」冷卻。
+func ClaimShareCooldown(conn *sql.DB, linkID, machineID int64, cooldown time.Duration, now time.Time) (bool, error) {
+	cutoff := now.UnixMilli() - cooldown.Milliseconds()
+	result, err := conn.Exec(`UPDATE share_link_machines SET last_triggered_at = ?
+		WHERE share_link_id = ? AND machine_id = ?
+		AND (last_triggered_at IS NULL OR last_triggered_at <= ?)`,
+		now.UnixMilli(), linkID, machineID, cutoff)
+	if err != nil {
+		return false, err
+	}
+	rows, _ := result.RowsAffected()
+	return rows > 0, nil
+}
+
+// ClaimShareDailyQuota 原子增加當日次數；limit=0 表示不限。
+func ClaimShareDailyQuota(conn *sql.DB, linkID int64, day string, limit int) (bool, int, error) {
+	if limit <= 0 {
+		return true, 0, nil
+	}
+	result, err := conn.Exec(`INSERT INTO share_link_daily_usage (share_link_id, day, count) VALUES (?, ?, 1)
+		ON CONFLICT(share_link_id, day) DO UPDATE SET count = count + 1 WHERE count < ?`, linkID, day, limit)
+	if err != nil {
+		return false, 0, err
+	}
+	rows, _ := result.RowsAffected()
+	used := 0
+	_ = conn.QueryRow(`SELECT count FROM share_link_daily_usage WHERE share_link_id = ? AND day = ?`, linkID, day).Scan(&used)
+	return rows > 0, used, nil
+}
+
+func GetShareDailyUsage(conn *sql.DB, linkID int64, day string) int {
+	var used int
+	_ = conn.QueryRow(`SELECT count FROM share_link_daily_usage WHERE share_link_id = ? AND day = ?`, linkID, day).Scan(&used)
+	return used
+}
+
+// ShareQuotaDay 回傳 UTC+8 日期（YYYY-MM-DD），對應舊版 shareQuotaDay()。
+func ShareQuotaDay(now time.Time) string {
+	return now.In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02")
+}
