@@ -44,6 +44,7 @@ type AWSClient interface {
 	RevokeSecurityGroupRule(ctx context.Context, region, groupID, direction, ruleID string) error
 	ListNetworkInterfaces(ctx context.Context, region, vpcID string) ([]aws.NetworkInterface, error)
 	ReplaceNetworkInterfaceGroups(ctx context.Context, region, networkInterfaceID string, groupIDs []string) ([]string, error)
+	EnableRegion(ctx context.Context, region string) error
 }
 
 // OCIClient 是 handler 需要的 OCI 能力。
@@ -134,6 +135,16 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/auth/emergency", s.handleEmergency)
 
 	mux.HandleFunc("POST /api/logout", s.mutation(s.handleLogout))
+	mux.HandleFunc("GET /api/proxies", s.protected(s.handleProxiesList))
+	mux.HandleFunc("POST /api/proxies", s.mutation(s.handleProxyCreate))
+	mux.HandleFunc("PUT /api/proxies/{id}", s.mutation(s.handleProxyUpdate))
+	mux.HandleFunc("DELETE /api/proxies/{id}", s.mutation(s.handleProxyDelete))
+	mux.HandleFunc("POST /api/proxies/test", s.mutation(s.handleProxyTest))
+	mux.HandleFunc("POST /api/proxies/{id}/test", s.mutation(s.handleProxyTestSaved))
+	mux.HandleFunc("GET /api/settings/oidc", s.protected(s.handleOIDCSettingsGet))
+	mux.HandleFunc("PUT /api/settings/oidc", s.mutation(s.handleOIDCSettingsPut))
+	mux.HandleFunc("POST /api/settings/oidc/test", s.mutation(s.handleOIDCSettingsTest))
+	mux.HandleFunc("POST /api/settings/owner-sub/reset", s.mutation(s.handleOwnerSubReset))
 	mux.HandleFunc("GET /api/accounts", s.protected(s.handleAccountsList))
 	mux.HandleFunc("POST /api/accounts", s.mutation(s.handleAccountsCreate))
 	mux.HandleFunc("PUT /api/accounts/{id}", s.mutation(s.handleAccountsUpdate))
@@ -142,6 +153,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/accounts/{id}/regions", s.protected(s.handleAccountRegions))
 	mux.HandleFunc("GET /api/accounts/{id}/regions/cache", s.protected(s.handleAccountRegionsCache))
 	mux.HandleFunc("POST /api/accounts/{id}/regions/cache", s.mutation(s.handleAccountRegionsCacheRefresh))
+	mux.HandleFunc("POST /api/accounts/{id}/regions/enable", s.mutation(s.handleAccountRegionEnable))
 	mux.HandleFunc("GET /api/ec2/vpcs", s.protected(s.handleVPCs))
 	mux.HandleFunc("GET /api/ec2/security-groups", s.protected(s.handleSecurityGroupsList))
 	mux.HandleFunc("POST /api/ec2/security-groups", s.mutation(s.handleSecurityGroupCreate))

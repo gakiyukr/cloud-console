@@ -164,6 +164,7 @@ type NewAWSAccount struct {
 	EncryptionKeyVersion int
 	Enabled              bool
 	IsDefault            bool
+	ProxyID              *int64
 }
 
 func CreateAWSAccount(conn *sql.DB, in NewAWSAccount) (int64, error) {
@@ -186,10 +187,10 @@ func CreateAWSAccount(conn *sql.DB, in NewAWSAccount) (int64, error) {
 		}
 	}
 	result, err := tx.Exec(`INSERT INTO aws_accounts
-		(name, credential_ciphertext, credential_iv, access_key_hint, encryption_key_version, enabled, is_default)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		(name, credential_ciphertext, credential_iv, access_key_hint, encryption_key_version, enabled, is_default, proxy_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		in.Name, in.CredentialCiphertext, in.CredentialIV, in.AccessKeyHint, in.EncryptionKeyVersion,
-		boolInt(in.Enabled), boolInt(isDefault))
+		boolInt(in.Enabled), boolInt(isDefault), nullableIntValue(in.ProxyID))
 	if err != nil {
 		return 0, err
 	}
@@ -211,6 +212,7 @@ type AWSAccountUpdate struct {
 	EncryptionKeyVersion int
 	Enabled              bool
 	IsDefault            bool
+	ProxyID              *int64
 }
 
 func UpdateAWSAccount(conn *sql.DB, id int64, in AWSAccountUpdate) error {
@@ -225,10 +227,10 @@ func UpdateAWSAccount(conn *sql.DB, id int64, in AWSAccountUpdate) error {
 		}
 	}
 	_, err = tx.Exec(`UPDATE aws_accounts SET name = ?, credential_ciphertext = ?, credential_iv = ?,
-		access_key_hint = ?, encryption_key_version = ?, enabled = ?, is_default = ?, updated_at = datetime('now')
-		WHERE id = ?`,
+		access_key_hint = ?, encryption_key_version = ?, enabled = ?, is_default = ?, proxy_id = ?,
+		updated_at = datetime('now') WHERE id = ?`,
 		in.Name, in.CredentialCiphertext, in.CredentialIV, in.AccessKeyHint, in.EncryptionKeyVersion,
-		boolInt(in.Enabled), boolInt(in.IsDefault), id)
+		boolInt(in.Enabled), boolInt(in.IsDefault), nullableIntValue(in.ProxyID), id)
 	if err != nil {
 		return err
 	}
@@ -320,6 +322,7 @@ type NewOCIAccount struct {
 	EncryptionKeyVersion int
 	Enabled              bool
 	IsDefault            bool
+	ProxyID              *int64
 }
 
 func CreateOCIAccount(conn *sql.DB, in NewOCIAccount) (int64, error) {
@@ -343,10 +346,11 @@ func CreateOCIAccount(conn *sql.DB, in NewOCIAccount) (int64, error) {
 	}
 	result, err := tx.Exec(`INSERT INTO oci_accounts
 		(name, tenancy_ocid, user_ocid, fingerprint, region, compartment_ocid,
-		 key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 key_ciphertext, key_iv, key_hint, encryption_key_version, enabled, is_default, proxy_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		in.Name, in.TenancyOCID, in.UserOCID, in.Fingerprint, in.Region, in.CompartmentOCID,
-		in.KeyCiphertext, in.KeyIV, in.KeyHint, in.EncryptionKeyVersion, boolInt(in.Enabled), boolInt(isDefault))
+		in.KeyCiphertext, in.KeyIV, in.KeyHint, in.EncryptionKeyVersion, boolInt(in.Enabled), boolInt(isDefault),
+		nullableIntValue(in.ProxyID))
 	if err != nil {
 		return 0, err
 	}
@@ -369,6 +373,7 @@ type OCIAccountUpdate struct {
 	KeyHint         string
 	Enabled         bool
 	IsDefault       bool
+	ProxyID         *int64
 }
 
 func UpdateOCIAccount(conn *sql.DB, id int64, in OCIAccountUpdate) error {
@@ -384,9 +389,10 @@ func UpdateOCIAccount(conn *sql.DB, id int64, in OCIAccountUpdate) error {
 	}
 	_, err = tx.Exec(`UPDATE oci_accounts SET name = ?, tenancy_ocid = ?, user_ocid = ?, fingerprint = ?,
 		region = ?, compartment_ocid = ?, key_ciphertext = ?, key_iv = ?, key_hint = ?, enabled = ?,
-		is_default = ?, updated_at = datetime('now') WHERE id = ?`,
+		is_default = ?, proxy_id = ?, updated_at = datetime('now') WHERE id = ?`,
 		in.Name, in.TenancyOCID, in.UserOCID, in.Fingerprint, in.Region, in.CompartmentOCID,
-		in.KeyCiphertext, in.KeyIV, in.KeyHint, boolInt(in.Enabled), boolInt(in.IsDefault), id)
+		in.KeyCiphertext, in.KeyIV, in.KeyHint, boolInt(in.Enabled), boolInt(in.IsDefault),
+		nullableIntValue(in.ProxyID), id)
 	if err != nil {
 		return err
 	}
@@ -548,6 +554,12 @@ func ReplaceAccountRegions(conn *sql.DB, accountID int64, platform string, regio
 		}
 	}
 	return tx.Commit()
+}
+
+func AddAccountRegion(conn *sql.DB, accountID int64, platform, region string) error {
+	_, err := conn.Exec(`INSERT OR IGNORE INTO account_regions (aws_account_id, platform, region) VALUES (?, ?, ?)`,
+		accountID, platform, region)
+	return err
 }
 
 func ListAccountRegions(conn *sql.DB, accountID int64, platform string) ([]string, error) {

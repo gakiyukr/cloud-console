@@ -61,6 +61,10 @@ func (f *fakeAWS) LightsailAction(ctx context.Context, region, name, action stri
 	f.actions = append(f.actions, "lightsail:"+action)
 	return nil
 }
+func (f *fakeAWS) EnableRegion(ctx context.Context, region string) error {
+	f.actions = append(f.actions, "enable-region:"+region)
+	return nil
+}
 func (f *fakeAWS) ListEC2Regions(ctx context.Context) ([]string, error) {
 	return []string{"us-east-1", "eu-west-1"}, nil
 }

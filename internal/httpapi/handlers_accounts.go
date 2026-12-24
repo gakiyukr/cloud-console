@@ -21,6 +21,7 @@ type awsAccountInput struct {
 	SessionToken    string `json:"sessionToken"`
 	Enabled         *bool  `json:"enabled"`
 	IsDefault       *bool  `json:"isDefault"`
+	ProxyID         *int64 `json:"proxyId"`
 }
 
 type ociAccountInput struct {
@@ -33,6 +34,7 @@ type ociAccountInput struct {
 	PrivateKeyPEM   string `json:"privateKeyPem"`
 	Enabled         *bool  `json:"enabled"`
 	IsDefault       *bool  `json:"isDefault"`
+	ProxyID         *int64 `json:"proxyId"`
 }
 
 func (s *Server) awsFor(ctx context.Context, accountID *int64) (*store.AWSAccount, AWSClient, error) {
@@ -139,7 +141,7 @@ func (s *Server) handleAccountsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := store.CreateAWSAccount(s.deps.DB, store.NewAWSAccount{
 		Name: in.Name, CredentialCiphertext: ciphertext, CredentialIV: iv,
-		AccessKeyHint: hint, EncryptionKeyVersion: 1, Enabled: enabled, IsDefault: isDefault,
+		AccessKeyHint: hint, EncryptionKeyVersion: 1, Enabled: enabled, IsDefault: isDefault, ProxyID: in.ProxyID,
 	})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -219,7 +221,7 @@ func (s *Server) handleAccountsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := store.UpdateAWSAccount(s.deps.DB, id, store.AWSAccountUpdate{
 		Name: in.Name, CredentialCiphertext: ciphertext, CredentialIV: iv, AccessKeyHint: hint,
-		EncryptionKeyVersion: version, Enabled: enabled, IsDefault: isDefault,
+		EncryptionKeyVersion: version, Enabled: enabled, IsDefault: isDefault, ProxyID: in.ProxyID,
 	}); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "AWS 帳號名稱已存在")
@@ -365,7 +367,7 @@ func (s *Server) handleOCIAccountsCreate(w http.ResponseWriter, r *http.Request)
 	id, err := store.CreateOCIAccount(s.deps.DB, store.NewOCIAccount{
 		Name: in.Name, TenancyOCID: in.TenancyOCID, UserOCID: in.UserOCID, Fingerprint: in.Fingerprint,
 		Region: in.Region, CompartmentOCID: compartment, KeyCiphertext: ciphertext, KeyIV: iv, KeyHint: hint,
-		EncryptionKeyVersion: 1, Enabled: enabled, IsDefault: isDefault,
+		EncryptionKeyVersion: 1, Enabled: enabled, IsDefault: isDefault, ProxyID: in.ProxyID,
 	})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -439,7 +441,7 @@ func (s *Server) handleOCIAccountsUpdate(w http.ResponseWriter, r *http.Request)
 	if err := store.UpdateOCIAccount(s.deps.DB, id, store.OCIAccountUpdate{
 		Name: in.Name, TenancyOCID: in.TenancyOCID, UserOCID: in.UserOCID, Fingerprint: in.Fingerprint,
 		Region: in.Region, CompartmentOCID: compartment, KeyCiphertext: ciphertext, KeyIV: iv, KeyHint: hint,
-		Enabled: enabled, IsDefault: isDefault,
+		Enabled: enabled, IsDefault: isDefault, ProxyID: in.ProxyID,
 	}); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "OCI 帳號名稱已存在")
@@ -563,3 +565,43 @@ func nilIfEmpty(value string) any {
 // 保留 sql 匯入供未來查詢使用。
 var _ = sql.ErrNoRows
 var _ = errors.Is
+
+func (s *Server) handleAccountRegionEnable(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
+		return
+	}
+	var body struct {
+		Region string `json:"region"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "請求內容無效。")
+		return
+	}
+	region := strings.TrimSpace(body.Region)
+	if !ociRegionPattern.MatchString(region) {
+		writeError(w, http.StatusBadRequest, "Region 格式無效")
+		return
+	}
+	account, client, err := s.awsFor(r.Context(), &id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := client.EnableRegion(r.Context(), region); err != nil {
+		detail := err.Error()
+		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+			Action: "enable_region", AWSAccountID: &account.ID, Region: &region, Status: "failure", Detail: &detail,
+		})
+		writeError(w, http.StatusBadGateway, "開通 Region 失敗: "+err.Error())
+		return
+	}
+	_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+		Action: "enable_region", AWSAccountID: &account.ID, Region: &region, Status: "success",
+	})
+	_ = store.AddAccountRegion(s.deps.DB, account.ID, "ec2", region)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "message": "已送出開通 " + region + " 的請求，開通程序需數分鐘，稍後可重新載入確認狀態。",
+	})
+}

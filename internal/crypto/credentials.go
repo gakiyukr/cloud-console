@@ -15,6 +15,8 @@ const (
 	AWSAAD        = "aws-console-credentials:v1"
 	OCIAAD        = "oci-console-credentials:v1"
 	OIDCSecretAAD = "aws-console-oidc-secret:v1"
+	// ProxyPasswordAAD 與舊版代理密碼密文相容。
+	ProxyPasswordAAD = "aws-console-proxy-password:v1"
 )
 
 // DecodeKey 解析 Base64 主金鑰，必須剛好 32 bytes。

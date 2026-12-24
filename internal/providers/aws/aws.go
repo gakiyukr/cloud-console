@@ -4,12 +4,19 @@ package aws
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -314,4 +321,42 @@ func (p *Provider) PutLightsailFirewall(ctx context.Context, region, name string
 		InstanceName: aws.String(name), PortInfos: portInfos,
 	})
 	return err
+}
+
+// EnableRegion 送出 opt-in Region 開通請求（帳號層級，端點固定 us-east-1）。
+// SDK v2 目前沒有對應操作，改以 SigV4 手動送出 EC2 Query 請求。
+func (p *Provider) EnableRegion(ctx context.Context, region string) error {
+	form := url.Values{
+		"Action":     {"EnableRegion"},
+		"Version":    {"2016-11-15"},
+		"RegionName": {region},
+	}
+	body := form.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://ec2.us-east-1.amazonaws.com/", strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	credentials, err := p.cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(body))
+	if err := v4.NewSigner().SignHTTP(ctx, credentials, request, hex.EncodeToString(digest[:]), "ec2", "us-east-1", time.Now()); err != nil {
+		return err
+	}
+	client := p.cfg.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return fmt.Errorf("AWS 回應 HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
