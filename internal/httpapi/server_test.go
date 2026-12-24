@@ -78,6 +78,36 @@ func (f *fakeAWS) PutLightsailFirewall(ctx context.Context, region, name string,
 	f.firewallRules = append([]aws.FirewallRule(nil), rules...)
 	return nil
 }
+func (f *fakeAWS) ListVPCs(ctx context.Context, region string) ([]aws.VPCOption, error) {
+	return []aws.VPCOption{{Value: "vpc-123", Label: "vpc-123（預設） 10.0.0.0/16", CIDRBlock: "10.0.0.0/16", IsDefault: true}}, nil
+}
+func (f *fakeAWS) ListSecurityGroups(ctx context.Context, region, vpcID string) ([]aws.SecurityGroup, error) {
+	return []aws.SecurityGroup{{GroupID: "sg-123", Name: "web", Description: "web", VpcID: "vpc-123", Rules: []aws.SecurityGroupRule{{
+		RuleID: "sgr-123", Direction: "ingress", Protocol: "tcp", TargetType: "ipv4", Target: "0.0.0.0/0",
+	}}}}, nil
+}
+func (f *fakeAWS) CreateSecurityGroup(ctx context.Context, region, vpcID, name, description string) (aws.SecurityGroup, error) {
+	return aws.SecurityGroup{GroupID: "sg-new", Name: name, Description: description, VpcID: vpcID, Rules: []aws.SecurityGroupRule{}}, nil
+}
+func (f *fakeAWS) DeleteSecurityGroup(ctx context.Context, region, groupID string) error { return nil }
+func (f *fakeAWS) AddSecurityGroupRule(ctx context.Context, region, groupID string, rule aws.SecurityGroupRuleInput) error {
+	return nil
+}
+func (f *fakeAWS) ModifySecurityGroupRule(ctx context.Context, region, groupID string, rule aws.SecurityGroupRuleInput) error {
+	return nil
+}
+func (f *fakeAWS) RevokeSecurityGroupRule(ctx context.Context, region, groupID, direction, ruleID string) error {
+	return nil
+}
+func (f *fakeAWS) ListNetworkInterfaces(ctx context.Context, region, vpcID string) ([]aws.NetworkInterface, error) {
+	return []aws.NetworkInterface{{NetworkInterfaceID: "eni-123", VpcID: "vpc-123", Groups: []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}{{ID: "sg-123", Name: "web"}}}}, nil
+}
+func (f *fakeAWS) ReplaceNetworkInterfaceGroups(ctx context.Context, region, networkInterfaceID string, groupIDs []string) ([]string, error) {
+	return groupIDs, nil
+}
 
 type fakeOCI struct {
 	actions []string

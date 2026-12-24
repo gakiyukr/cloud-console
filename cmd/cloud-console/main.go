@@ -37,7 +37,7 @@ import (
 
 // version / commit 由 release workflow 以 -ldflags -X 注入；本機建置保留開發值。
 var (
-	version = "0.1.2"
+	version = "0.1.3"
 	commit  = "dev"
 )
 

@@ -35,6 +35,15 @@ type AWSClient interface {
 	ListLightsailRegions(ctx context.Context) ([]string, error)
 	ListLightsailFirewall(ctx context.Context, region, name string) ([]aws.FirewallRule, bool, error)
 	PutLightsailFirewall(ctx context.Context, region, name string, rules []aws.FirewallRule) error
+	ListVPCs(ctx context.Context, region string) ([]aws.VPCOption, error)
+	ListSecurityGroups(ctx context.Context, region, vpcID string) ([]aws.SecurityGroup, error)
+	CreateSecurityGroup(ctx context.Context, region, vpcID, name, description string) (aws.SecurityGroup, error)
+	DeleteSecurityGroup(ctx context.Context, region, groupID string) error
+	AddSecurityGroupRule(ctx context.Context, region, groupID string, rule aws.SecurityGroupRuleInput) error
+	ModifySecurityGroupRule(ctx context.Context, region, groupID string, rule aws.SecurityGroupRuleInput) error
+	RevokeSecurityGroupRule(ctx context.Context, region, groupID, direction, ruleID string) error
+	ListNetworkInterfaces(ctx context.Context, region, vpcID string) ([]aws.NetworkInterface, error)
+	ReplaceNetworkInterfaceGroups(ctx context.Context, region, networkInterfaceID string, groupIDs []string) ([]string, error)
 }
 
 // OCIClient 是 handler 需要的 OCI 能力。
@@ -89,6 +98,17 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/accounts/{id}", s.mutation(s.handleAccountsDelete))
 	mux.HandleFunc("POST /api/accounts/{id}/test", s.mutation(s.handleAccountsTest))
 	mux.HandleFunc("GET /api/accounts/{id}/regions", s.protected(s.handleAccountRegions))
+	mux.HandleFunc("GET /api/accounts/{id}/regions/cache", s.protected(s.handleAccountRegionsCache))
+	mux.HandleFunc("POST /api/accounts/{id}/regions/cache", s.mutation(s.handleAccountRegionsCacheRefresh))
+	mux.HandleFunc("GET /api/ec2/vpcs", s.protected(s.handleVPCs))
+	mux.HandleFunc("GET /api/ec2/security-groups", s.protected(s.handleSecurityGroupsList))
+	mux.HandleFunc("POST /api/ec2/security-groups", s.mutation(s.handleSecurityGroupCreate))
+	mux.HandleFunc("DELETE /api/ec2/security-groups/{id}", s.mutation(s.handleSecurityGroupDelete))
+	mux.HandleFunc("POST /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleCreate))
+	mux.HandleFunc("PATCH /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleUpdate))
+	mux.HandleFunc("DELETE /api/ec2/security-groups/{id}/rules", s.mutation(s.handleSecurityGroupRuleDelete))
+	mux.HandleFunc("GET /api/ec2/network-interfaces", s.protected(s.handleNetworkInterfacesList))
+	mux.HandleFunc("PUT /api/ec2/network-interfaces/{id}/security-groups", s.mutation(s.handleNetworkInterfaceGroupsUpdate))
 	mux.HandleFunc("GET /api/oci-accounts", s.protected(s.handleOCIAccountsList))
 	mux.HandleFunc("POST /api/oci-accounts", s.mutation(s.handleOCIAccountsCreate))
 	mux.HandleFunc("PUT /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsUpdate))
