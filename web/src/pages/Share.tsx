@@ -4,6 +4,7 @@ import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { OciShareTargetPicker, type OciShareTarget } from '@/components/oci-share-target-picker'
 
 type ShareMachine = { id: number; name: string; lastTriggeredAt?: number | null }
 type ShareLink = {
@@ -14,6 +15,7 @@ type ShareLink = {
   dailyLimit: number
   enabled: boolean
   machines: ShareMachine[]
+  ociTargets?: OciShareTarget[]
 }
 type Machine = { id: number; name: string; instanceId: string; platform?: string; region?: string }
 
@@ -24,9 +26,10 @@ type FormState = {
   daily: string
   enabled: boolean
   machineIds: number[]
+  ociTargets: OciShareTarget[]
 }
 
-const emptyForm = (): FormState => ({ name: '', cooldown: '5', daily: '0', enabled: true, machineIds: [] })
+const emptyForm = (): FormState => ({ name: '', cooldown: '5', daily: '0', enabled: true, machineIds: [], ociTargets: [] })
 
 function linkURL(token: string) {
   return `${window.location.origin}/share/${token}`
@@ -69,6 +72,7 @@ export default function SharePage() {
       id: link.id, name: link.name, cooldown: String(link.cooldownMinutes),
       daily: String(link.dailyLimit), enabled: link.enabled,
       machineIds: link.machines.map(machine => machine.id),
+      ociTargets: link.ociTargets ?? [],
     })
   }
 
@@ -82,6 +86,7 @@ export default function SharePage() {
         dailyLimit: Number(form.daily),
         enabled: form.enabled,
         machineIds: form.machineIds,
+        ociTargets: form.ociTargets,
       }
       const response = await apiFetch(form.id ? `/api/share-links/${form.id}` : '/api/share-links', {
         method: form.id ? 'PATCH' : 'POST',
@@ -204,7 +209,7 @@ export default function SharePage() {
                   </td>
                   <td className="p-3 text-xs">{link.cooldownMinutes} 分 / {link.dailyLimit === 0 ? '不限' : `${link.dailyLimit} 次`}</td>
                   <td className="p-3 text-xs">
-                    {link.machines.length === 0 ? '-' : link.machines.map(machine => machine.name || `#${machine.id}`).join('、')}
+                    {[...link.machines.map(machine => machine.name || `#${machine.id}`), ...(link.ociTargets ?? []).map(target => target.displayName || target.instanceId)].join('、') || '-'}
                   </td>
                   <td className="p-3 text-xs">{link.enabled ? '啟用' : '停用'}</td>
                   <td className="p-3">
@@ -265,6 +270,10 @@ export default function SharePage() {
                   </label>
                 ))}
               </div>
+            </div>
+            <div className="mt-4">
+              <p className="mb-2 text-sm text-default-600">OCI 執行個體</p>
+              <OciShareTargetPicker selected={form.ociTargets} onChange={next => setForm({ ...form, ociTargets: next })} />
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <Button size="sm" variant="secondary" onPress={() => setForm(null)}>取消</Button>

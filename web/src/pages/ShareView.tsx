@@ -12,6 +12,7 @@ type PublicMachine = {
   state?: string | null
   publicIpAddress?: string | null
   cooldownUntil?: number | null
+  ociTargetId?: number
 }
 
 type CaptchaProvider = { provider: string; name: string; endpoint?: string; siteKey: string }
@@ -74,6 +75,7 @@ export default function ShareViewPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
         machineKey: machine.key,
+        ...(machine.ociTargetId ? { ociTargetId: machine.ociTargetId } : {}),
         ...(data?.captchaEnabled && solvedCaptcha ? {
           captchaToken: solvedCaptcha.token, captchaProvider: solvedCaptcha.provider,
         } : {}),

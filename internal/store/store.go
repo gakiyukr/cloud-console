@@ -723,16 +723,17 @@ func nowText() string {
 // ---------- Share links ----------
 
 type ShareLink struct {
-	ID              int64          `json:"id"`
-	Name            string         `json:"name"`
-	Token           string         `json:"token"`
-	CooldownMinutes int            `json:"cooldownMinutes"`
-	DailyLimit      int            `json:"dailyLimit"`
-	Enabled         bool           `json:"enabled"`
-	CreatedAt       string         `json:"createdAt"`
-	UpdatedAt       string         `json:"updatedAt"`
-	LastUsedAt      *string        `json:"lastUsedAt"`
-	Machines        []ShareMachine `json:"machines"`
+	ID              int64            `json:"id"`
+	Name            string           `json:"name"`
+	Token           string           `json:"token"`
+	CooldownMinutes int              `json:"cooldownMinutes"`
+	DailyLimit      int              `json:"dailyLimit"`
+	Enabled         bool             `json:"enabled"`
+	CreatedAt       string           `json:"createdAt"`
+	UpdatedAt       string           `json:"updatedAt"`
+	LastUsedAt      *string          `json:"lastUsedAt"`
+	Machines        []ShareMachine   `json:"machines"`
+	OCITargets      []ShareOCITarget `json:"ociTargets"`
 }
 
 type ShareMachine struct {
@@ -750,20 +751,29 @@ func ListShareLinks(conn *sql.DB) ([]ShareLink, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []ShareLink
 	for rows.Next() {
 		var link ShareLink
 		var enabled int
 		if err := rows.Scan(&link.ID, &link.Name, &link.Token, &link.CooldownMinutes, &link.DailyLimit, &enabled,
 			&link.CreatedAt, &link.UpdatedAt, &link.LastUsedAt); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		link.Enabled = enabled != 0
-		link.Machines, _ = listShareMachines(conn, link.ID)
 		out = append(out, link)
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for index := range out {
+		out[index].Machines, _ = listShareMachines(conn, out[index].ID)
+		out[index].OCITargets, _ = ListShareOCITargets(conn, out[index].ID)
+	}
+	return out, nil
 }
 
 func GetShareLinkByToken(conn *sql.DB, token string) (*ShareLink, error) {
@@ -777,6 +787,7 @@ func GetShareLinkByToken(conn *sql.DB, token string) (*ShareLink, error) {
 		return nil, err
 	}
 	link.Machines, _ = listShareMachines(conn, link.ID)
+	link.OCITargets, _ = ListShareOCITargets(conn, link.ID)
 	return &link, nil
 }
 
@@ -791,6 +802,7 @@ func GetShareLink(conn *sql.DB, id int64) (*ShareLink, error) {
 		return nil, err
 	}
 	link.Machines, _ = listShareMachines(conn, link.ID)
+	link.OCITargets, _ = ListShareOCITargets(conn, link.ID)
 	return &link, nil
 }
 

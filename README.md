@@ -10,7 +10,7 @@
 - **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止、公網 IP 更換（EC2 stop/start、Lightsail 靜態 IP 重配或 stop/start）、IPv6 開通（EC2 VPC／子網／路由／安全組完整流程＋重開機；Lightsail dualstack）。
 - **OCI**：執行個體清單（多帳號／多區域快取）、單台查詢、五種電源操作。
 - **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
-- **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail（非同步任務）；可開啟 Cap／Turnstile／hCaptcha 人機驗證，訪客換 IP 前必須通過。
+- **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail 與 OCI 執行個體（OCI 走臨時公網 IP 更換、保留 IP 拒絕；Lightsail 靜態 IP 會重新配置；皆為非同步任務）；可開啟 Cap／Turnstile／hCaptcha 人機驗證，訪客換 IP 前必須通過。
 - **EC2 網路**：VPC 選擇、安全群組建立／刪除、入站／出站規則 CRUD、ENI 安全群組關聯、區域快取。
 - **OCI 進階（M3.4）**：執行個體別名／備註、顯示名稱、Flex 規格；VCN／子網／安全清單列表、安全清單建立／改名／刪除、入站／出站規則 CRUD、子網安全清單關聯、VCN／子網刪除；保留公網 IP 列表／申請／綁定／解綁／釋放、執行個體 VNIC 查詢、臨時公網 IP 更換（可指定 OCI 官方網段）；IPv6 一鍵開通／更換／關閉；雲層安全清單一鍵全開與 Cloud Agent 主機 iptables 清理、root 密碼重設；VNIC 流量時間序列與當月入站／出站合計（Monitoring `oci_vcn`）；成本分析（Usage API，按服務／區間／SKU 分組）與配額查詢（Limits，含用量與剩餘）；租戶總覽（Tenancy、套餐偵測）、IAM 使用者建立／編輯／刪除／重設控制台密碼／清除 API Key，以及 Identity Domain 密碼過期與通知收件人設定。
 - **建機**：EC2 新增（Region／VPC／9 種 OS／t3.nano 或 t4g.nano／SSH 公鑰或 root 密碼／可選 IPv6；SSE 進度、自動子網與全開安全群組、完成後登錄機器清單）；Lightsail 新增（Blueprint／Bundle／可選 dualstack／自動靜態 IP 與 SSH 防火牆）；OCI 新增（AD／Shape／映像／子網／SSH 公鑰／開機磁碟／可選公網 IP 與 IPv6）；Wavelength（Zone 查詢／初始化 Carrier Gateway 與路由／instance-types／Carrier IP 建機）。
@@ -21,7 +21,7 @@
 
 ### 尚未包含（M3 後續）
 
-OCI 分享目標（含 OCI 換 IP 與 Lightsail 靜態 IP 分享流程）。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼、DDNS、Captcha、SSH 公鑰、EC2／Lightsail／OCI／Wavelength 建機已於 M3.1–M3.5 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
+Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼、DDNS、Captcha、SSH 公鑰、EC2／Lightsail／OCI／Wavelength 建機已於 M3.1–M3.5 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 

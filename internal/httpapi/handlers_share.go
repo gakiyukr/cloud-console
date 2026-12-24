@@ -19,11 +19,12 @@ const (
 )
 
 type shareLinkInput struct {
-	Name            string   `json:"name"`
-	CooldownMinutes *int     `json:"cooldownMinutes"`
-	DailyLimit      *int     `json:"dailyLimit"`
-	Enabled         *bool    `json:"enabled"`
-	MachineIDs      *[]int64 `json:"machineIds"`
+	Name            string                  `json:"name"`
+	CooldownMinutes *int                    `json:"cooldownMinutes"`
+	DailyLimit      *int                    `json:"dailyLimit"`
+	Enabled         *bool                   `json:"enabled"`
+	MachineIDs      *[]int64                `json:"machineIds"`
+	OCITargets      *[]store.ShareOCITarget `json:"ociTargets"`
 }
 
 type shareJob struct {
@@ -95,9 +96,20 @@ func (s *Server) handleShareLinkCreate(w http.ResponseWriter, r *http.Request) {
 	if in.MachineIDs != nil {
 		machineIDs = *in.MachineIDs
 	}
-	if len(machineIDs) == 0 {
+	var ociTargets []store.ShareOCITarget
+	if in.OCITargets != nil {
+		ociTargets = *in.OCITargets
+	}
+	if len(machineIDs) == 0 && len(ociTargets) == 0 {
 		writeError(w, http.StatusBadRequest, "請至少選擇一台機器。")
 		return
+	}
+	for _, target := range ociTargets {
+		account, err := store.GetOCIAccount(s.deps.DB, target.AccountID)
+		if err != nil || account == nil || !account.Enabled || !ocidOK(target.InstanceID) || strings.TrimSpace(target.Region) == "" {
+			writeError(w, http.StatusBadRequest, "OCI 目標帳號或執行個體無效。")
+			return
+		}
 	}
 	if len(machineIDs) > maxShareMachines {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("一條連結最多綁定 %d 台機器", maxShareMachines))
@@ -114,6 +126,9 @@ func (s *Server) handleShareLinkCreate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "建立分享連結失敗: "+err.Error())
 		return
+	}
+	for _, target := range ociTargets {
+		_ = store.AddShareOCITarget(s.deps.DB, id, target)
 	}
 	link, _ := store.GetShareLink(s.deps.DB, id)
 	detail := fmt.Sprintf(`{"shareLinkId":%d}`, id)
@@ -168,7 +183,7 @@ func (s *Server) handleShareLinkUpdate(w http.ResponseWriter, r *http.Request) {
 	var machineIDs []int64
 	if in.MachineIDs != nil {
 		machineIDs = *in.MachineIDs
-		if len(machineIDs) == 0 {
+		if len(machineIDs) == 0 && in.OCITargets == nil && len(existing.OCITargets) == 0 {
 			writeError(w, http.StatusBadRequest, "請至少選擇一台機器。")
 			return
 		}
@@ -184,6 +199,19 @@ func (s *Server) handleShareLinkUpdate(w http.ResponseWriter, r *http.Request) {
 	if err := store.UpdateShareLink(s.deps.DB, id, name, cooldown, daily, enabled, machineIDs); err != nil {
 		writeError(w, http.StatusInternalServerError, "更新分享連結失敗: "+err.Error())
 		return
+	}
+	if in.OCITargets != nil {
+		for _, target := range *in.OCITargets {
+			account, err := store.GetOCIAccount(s.deps.DB, target.AccountID)
+			if err != nil || account == nil || !account.Enabled || !ocidOK(target.InstanceID) || strings.TrimSpace(target.Region) == "" {
+				writeError(w, http.StatusBadRequest, "OCI 目標帳號或執行個體無效。")
+				return
+			}
+		}
+		if err := store.ReplaceShareOCITargets(s.deps.DB, id, *in.OCITargets); err != nil {
+			writeError(w, http.StatusInternalServerError, "更新 OCI 目標失敗")
+			return
+		}
 	}
 	link, _ := store.GetShareLink(s.deps.DB, id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "link": link})
@@ -239,6 +267,30 @@ func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
 		day := store.ShareQuotaDay(now)
 		dailyUsage = map[string]any{"limit": link.DailyLimit, "used": store.GetShareDailyUsage(s.deps.DB, link.ID, day)}
 	}
+	for _, target := range link.OCITargets {
+		state, ip := "UNKNOWN", ""
+		if account, client, ociErr := s.ociFor(&target.AccountID); ociErr == nil {
+			if instance, err := client.GetInstance(r.Context(), target.Region, target.InstanceID); err == nil && instance != nil {
+				state = instance.LifecycleState
+			}
+			compartment := account.CompartmentOCID
+			if compartment == "" {
+				compartment = account.TenancyOCID
+			}
+			if vnics, err := client.ListInstanceVNICs(r.Context(), target.Region, compartment, target.InstanceID); err == nil && len(vnics) > 0 {
+				ip = vnics[0].PublicIP
+			}
+		}
+		name := target.DisplayName
+		if name == "" {
+			name = target.InstanceID
+		}
+		machines = append(machines, map[string]any{
+			"key": fmt.Sprintf("oci:%d", target.ID), "id": target.ID, "name": name,
+			"state": state, "publicIpAddress": ip, "cooldownUntil": target.LastTriggeredAt,
+			"ociTargetId": target.ID,
+		})
+	}
 	providers, active := s.activeCaptchaProviders()
 	var capConfig any
 	for _, provider := range providers {
@@ -269,10 +321,11 @@ func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		MachineKey      string `json:"machineKey"`
+		OCITargetID     int64  `json:"ociTargetId"`
 		CaptchaToken    string `json:"captchaToken"`
 		CaptchaProvider string `json:"captchaProvider"`
 	}
-	if err := readJSON(r, &body); err != nil || body.MachineKey == "" {
+	if err := readJSON(r, &body); err != nil || (body.MachineKey == "" && body.OCITargetID == 0) {
 		writeError(w, http.StatusBadRequest, "請指定要更換 IP 的機器。")
 		return
 	}
@@ -289,6 +342,32 @@ func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "人機驗證未通過："+err.Error())
 			return
 		}
+	}
+	if body.OCITargetID > 0 {
+		ociTarget, err := store.GetShareOCITarget(s.deps.DB, link.ID, body.OCITargetID)
+		if err != nil || ociTarget == nil {
+			writeError(w, http.StatusBadRequest, "此 OCI 執行個體未綁定到分享連結。")
+			return
+		}
+		now := s.now()
+		if link.CooldownMinutes > 0 {
+			ok, err := store.ClaimShareOCITargetCooldown(s.deps.DB, ociTarget.ID,
+				int64(time.Duration(link.CooldownMinutes)*time.Minute/time.Millisecond), now.UnixMilli())
+			if err != nil || !ok {
+				writeError(w, http.StatusTooManyRequests, "此機器仍在冷卻中，請稍後再試。")
+				return
+			}
+		}
+		if link.DailyLimit > 0 {
+			ok, used, err := store.ClaimShareDailyQuota(s.deps.DB, link.ID, store.ShareQuotaDay(now), link.DailyLimit)
+			if err != nil || !ok {
+				writeError(w, http.StatusTooManyRequests, fmt.Sprintf("此連結今日更換次數已達上限（%d/%d）。", used, link.DailyLimit))
+				return
+			}
+		}
+		jobID := s.startShareOCIJob(link, ociTarget)
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "jobId": jobID})
+		return
 	}
 	var target *store.ShareMachine
 	for i := range link.Machines {
@@ -444,6 +523,13 @@ func machineStatus(ctx context.Context, client AWSClient, machine *store.Machine
 
 func (s *Server) rotateMachineIP(ctx context.Context, machine *store.Machine) (string, string, string, error) {
 	_, client, err := s.awsFor(ctx, machine.AWSAccountID)
+	if err == nil && machine.Platform == "lightsail" {
+		outcome, rotateErr := client.RotateLightsailPublicIP(ctx, machine.Region, machine.InstanceID, false)
+		if rotateErr != nil {
+			return "", "", "", rotateErr
+		}
+		return outcome.PreviousIP, "", outcome.NewIP, nil
+	}
 	if err != nil {
 		return "", "", "", err
 	}
@@ -502,4 +588,69 @@ func waitForMachineState(ctx context.Context, client AWSClient, machine *store.M
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Server) startShareOCIJob(link *store.ShareLink, target *store.ShareOCITarget) string {
+	id := randomShareJobID()
+	job := &shareJob{
+		ID: id, Token: link.Token, MachineKey: fmt.Sprintf("oci:%d", target.ID),
+		Status: "running", Message: "正在更換公網 IP…", StartedAt: s.now().Format(time.RFC3339),
+	}
+	s.shareMu.Lock()
+	if s.shareJobs == nil {
+		s.shareJobs = map[string]*shareJob{}
+	}
+	s.pruneShareJobsLocked(s.now())
+	s.shareJobs[id] = job
+	s.shareMu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		before, after, ip, err := s.rotateOCITargetIP(ctx, target)
+		finished := s.now().Format(time.RFC3339)
+		s.shareMu.Lock()
+		job.Before, job.After, job.PublicIP, job.FinishedAt = before, after, ip, &finished
+		if err != nil {
+			job.Status, job.Message, job.Error = "failure", "更換 IP 失敗", err.Error()
+		} else {
+			job.Status, job.Message = "success", "已更換公網 IP"
+		}
+		s.shareMu.Unlock()
+		status := "success"
+		detail := fmt.Sprintf(`{"shareLinkId":%d,"ociTargetId":%d,"publicIp":%q}`, link.ID, target.ID, ip)
+		if err != nil {
+			status = "failure"
+			detail = fmt.Sprintf(`{"shareLinkId":%d,"ociTargetId":%d,"error":%q}`, link.ID, target.ID, err.Error())
+		}
+		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+			Action: "share-rotate", Region: &target.Region, InstanceID: &target.InstanceID,
+			Status: status, Detail: &detail, OCIAccountID: &target.AccountID,
+		})
+	}()
+	return id
+}
+
+func (s *Server) rotateOCITargetIP(ctx context.Context, target *store.ShareOCITarget) (string, string, string, error) {
+	account, client, err := s.ociFor(&target.AccountID)
+	if err != nil {
+		return "", "", "", err
+	}
+	before := ""
+	if instance, err := client.GetInstance(ctx, target.Region, target.InstanceID); err == nil && instance != nil {
+		before = instance.LifecycleState
+	}
+	compartment := account.CompartmentOCID
+	if compartment == "" {
+		compartment = account.TenancyOCID
+	}
+	result, err := client.RotateEphemeralPublicIP(ctx, target.Region, compartment, target.InstanceID, nil)
+	if err != nil {
+		return before, "", "", err
+	}
+	after := before
+	if instance, err := client.GetInstance(ctx, target.Region, target.InstanceID); err == nil && instance != nil {
+		after = instance.LifecycleState
+	}
+	return before, after, result.NewIP, nil
 }
