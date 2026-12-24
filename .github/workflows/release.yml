@@ -1,0 +1,124 @@
+name: Release
+
+# Go 版發版：推送 v* 簽名標籤觸發；也支援手動指定既有標籤。
+# 只發布 Linux amd64/arm64 裸二進位，使用 GitHub Release 原生 SHA-256 Digest。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要發布的既有標籤（例如 v0.1.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          case "$TAG" in
+            v*) ;;
+            *) echo "標籤必須以 v 開頭（例如 v0.1.0）" >&2; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm build
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build Linux binaries
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+        run: |
+          mkdir -p dist-bin
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+              go build -trimpath \
+              -ldflags "-s -w -X main.version=${TAG} -X main.commit=${COMMIT}" \
+              -o "dist-bin/cloud-console-linux-${arch}" ./cmd/cloud-console
+          done
+          file dist-bin/*
+
+      - name: Verify version injection
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          chmod +x dist-bin/cloud-console-linux-amd64
+          ./dist-bin/cloud-console-linux-amd64 version | tee /tmp/version.txt
+          grep -q "$TAG" /tmp/version.txt
+          # arm64 不能在 amd64 runner 執行；確認版本字串已嵌入。
+          strings dist-bin/cloud-console-linux-arm64 | grep -q "$TAG"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist-bin/cloud-console-linux-amd64 \
+              dist-bin/cloud-console-linux-arm64 --clobber
+          else
+            gh release create "$TAG" \
+              dist-bin/cloud-console-linux-amd64 \
+              dist-bin/cloud-console-linux-arm64 \
+              --title "cloud-console ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > /tmp/assets.txt
+          cat /tmp/assets.txt
+          grep -qx 'cloud-console-linux-amd64' /tmp/assets.txt
+          grep -qx 'cloud-console-linux-arm64' /tmp/assets.txt
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq '.assets[] | "\(.name) \(.digest)"' | tee /tmp/digests.txt
+          test "$(wc -l < /tmp/digests.txt)" -ge 2
+          ! grep -q ' null$' /tmp/digests.txt

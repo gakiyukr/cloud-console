@@ -35,7 +35,11 @@ import (
 	"github.com/gakiyukr/cloud-console/internal/store"
 )
 
-const version = "0.2.0-go.1"
+// version / commit 由 release workflow 以 -ldflags -X 注入；本機建置保留開發值。
+var (
+	version = "0.1.0"
+	commit  = "dev"
+)
 
 func main() {
 	log.SetFlags(log.LstdFlags)
@@ -53,7 +57,7 @@ func main() {
 	case "admin":
 		admin(cfg, os.Args[2:])
 	case "version":
-		fmt.Println("cloud-console", version)
+		fmt.Printf("cloud-console %s (%s)\n", version, commit)
 	default:
 		usage()
 		os.Exit(2)
