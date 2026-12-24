@@ -38,7 +38,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   // 先探測 metadata，讓表單錯誤以具體訊息回顯，而非泛用的 configuration
-  const probe = await probeOidcSetup(body);
+  const probe = await probeOidcSetup(body, fetch, {
+    redirectUri: `${new URL(request.url).origin}/api/auth/callback`,
+  });
   if (!probe.ok) {
     return errorResponse(400, probe.error);
   }

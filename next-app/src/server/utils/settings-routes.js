@@ -154,7 +154,10 @@ export async function runOidcSettingsPutRoute({ request, env, now = Date.now() }
   }
 
   if (input.enabled) {
-    // 保存前預檢：discovery + JWKS + client 認證；失敗不寫入任何欄位
+    // 保存前預檢：discovery + JWKS + client 認證；失敗不寫入任何欄位。
+    // token 預檢必須使用實際註冊的 redirect_uri，否則部分 IdP 會回 invalid_client。
+    const redirectUri = input.redirectUrl
+      || `${new URL(request.url).origin}/api/auth/callback`;
     const probe = await probeOidcSetup(
       {
         email: input.ownerEmail,
@@ -166,6 +169,7 @@ export async function runOidcSettingsPutRoute({ request, env, now = Date.now() }
         jwksUrl: input.jwksUri,
       },
       fetch,
+      { redirectUri },
     );
     if (!probe.ok) {
       return errorResponse(400, `設定未保存：連線測試失敗 — ${probe.error}`);
@@ -255,6 +259,8 @@ export async function runOidcSettingsTestRoute({ request, env }) {
     return errorResponse(400, "Client Secret 為必填（若已保存過可留空沿用）");
   }
 
+  const redirectUri = input.redirectUrl
+    || `${new URL(request.url).origin}/api/auth/callback`;
   const result = await probeOidcSetup(
     {
       email: input.ownerEmail,
@@ -266,6 +272,7 @@ export async function runOidcSettingsTestRoute({ request, env }) {
       jwksUrl: input.jwksUri,
     },
     fetch,
+    { redirectUri },
   );
   if (!result.ok) {
     return jsonResponse({ ok: false, error: result.error }, { status: 400 });

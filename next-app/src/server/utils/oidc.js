@@ -178,12 +178,14 @@ async function fetchJwks(jwksUri, fetchImpl) {
  * - 401 / invalid_client / unauthorized_client → client_id 或 secret 錯誤
  * 先試 client_secret_basic，失敗再試 client_secret_post（相容兩種 Provider 設定）。
  */
-async function probeClientAuthentication(as, config, fetchImpl) {
+async function probeClientAuthentication(as, config, fetchImpl, redirectUri = "https://localhost/api/auth/callback") {
   const verifier = oauth.generateRandomCodeVerifier();
   const baseParams = {
     grant_type: "authorization_code",
     code: "cloud-console-connection-test",
-    redirect_uri: "https://localhost/api/auth/callback",
+    // 必須使用 IdP 已註冊的 callback；部分 IdP（含 authentik）會在 token
+    // 階段驗證 redirect_uri，傳 localhost 會被誤判為 invalid_client。
+    redirect_uri: redirectUri,
     code_verifier: verifier,
   };
 
@@ -521,7 +523,7 @@ export function normalizeSetupInput(input) {
  * @returns {Promise<{ok:true, issuer:string, authorizationEndpoint:string, tokenEndpoint:string,
  *   jwksKeys:number, clientAuthMethod?:string} | {ok:false, error:string}>}
  */
-export async function probeOidcSetup(setupInput, fetchImpl = fetch) {
+export async function probeOidcSetup(setupInput, fetchImpl = fetch, options = {}) {
   const normalized = normalizeSetupInput(setupInput);
   if (normalized.error) {
     return { ok: false, error: normalized.error };
@@ -533,7 +535,7 @@ export async function probeOidcSetup(setupInput, fetchImpl = fetch) {
     if (keys.length === 0) {
       return { ok: false, error: "JWKS 端點未提供任何簽章金鑰，請確認 Provider 已配置 signing key。" };
     }
-    const clientAuth = await probeClientAuthentication(as, config, fetchImpl);
+    const clientAuth = await probeClientAuthentication(as, config, fetchImpl, options.redirectUri);
     if (!clientAuth.ok) {
       return { ok: false, error: clientAuth.error };
     }

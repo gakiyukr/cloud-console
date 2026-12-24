@@ -18,6 +18,7 @@ import {
   normalizeIssuerInput,
   normalizeScopes,
   isStrictEmailVerified,
+  probeOidcSetup,
 } from "../src/server/utils/oidc.js";
 import { runOidcCallbackRoute, runOidcStartRoute, runSessionRoute } from "../src/server/utils/auth-routes.js";
 import { activatePendingSsoConfig, readSsoConfigRow, upsertSsoConfig } from "../src/server/utils/sso-store.js";
@@ -660,4 +661,43 @@ test("owner_email 未變但 issuer 僅尾斜線不同時，保存不會清除 ow
   assert.equal(result.clearSub, false);
   const row = await db.prepare("SELECT owner_sub AS ownerSub FROM sso_config WHERE id = 1").first();
   assert.equal(row.ownerSub, OWNER_SUB);
+});
+
+// ─── 預檢必須使用實際註冊的 redirect_uri ───────────────
+
+test("probeOidcSetup 的 client 認證使用傳入的註冊 callback（非 localhost）", async () => {
+  let capturedRedirect = "";
+  const mockFetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/.well-known/openid-configuration")) {
+      return jsonResponse({
+        issuer: "https://idp.example/",
+        authorization_endpoint: "https://idp.example/authorize",
+        token_endpoint: "https://idp.example/token",
+        jwks_uri: "https://idp.example/jwks",
+      });
+    }
+    if (url.pathname === "/jwks") {
+      return jsonResponse({ keys: [publicJwk] });
+    }
+    if (url.pathname === "/token") {
+      const body = new URLSearchParams(String(init?.body || ""));
+      capturedRedirect = body.get("redirect_uri") || "";
+      return jsonResponse({ error: "invalid_grant" }, 400);
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const result = await probeOidcSetup(
+    {
+      email: OWNER_EMAIL,
+      issuer: "https://idp.example",
+      clientId: "test-client",
+      clientSecret: "test-secret",
+    },
+    mockFetch,
+    { redirectUri: "https://app.example/api/auth/callback" },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(capturedRedirect, "https://app.example/api/auth/callback");
 });

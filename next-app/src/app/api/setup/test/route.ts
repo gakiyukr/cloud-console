@@ -31,7 +31,9 @@ export async function POST(request: Request): Promise<Response> {
     return errorResponse(400, "請求內容無效。");
   }
 
-  const result = await probeOidcSetup(body);
+  const result = await probeOidcSetup(body, fetch, {
+    redirectUri: `${new URL(request.url).origin}/api/auth/callback`,
+  });
   if (!result.ok) {
     return jsonResponse({ ok: false, error: result.error });
   }
