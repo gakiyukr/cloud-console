@@ -17,6 +17,8 @@ import ReservedIPsPage from './pages/ReservedIPs'
 import ObservabilityPage from './pages/Observability'
 import TenantPage from './pages/Tenant'
 import DDnsPage from './pages/DDns'
+import SettingsPage from './pages/Settings'
+import Ec2NewPage from './pages/Ec2New'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -44,6 +46,8 @@ createRoot(document.getElementById('root')!).render(
         <Route element={<ConsoleLayout />}>
           <Route path="/" element={<Navigate to="/ec2" replace />} />
           <Route path="/ec2" element={<Ec2Page />} />
+          <Route path="/ec2/new" element={<Ec2NewPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="/lightsail" element={<LightsailPage />} />
           <Route path="/security-groups" element={<SecurityGroupsPage />} />
           <Route path="/instances" element={<InstancesPage />} />

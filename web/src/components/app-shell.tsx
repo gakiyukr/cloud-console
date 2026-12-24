@@ -76,6 +76,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/accounts", label: "帳號管理", icon: KeyRound },
       { href: "/share", label: "分享連結", icon: Share2 },
       { href: "/ddns", label: "DDNS", icon: CloudCog },
+      { href: "/settings", label: "設定", icon: Settings },
     ],
   },
 ];

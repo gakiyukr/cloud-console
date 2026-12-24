@@ -77,6 +77,10 @@ func (f *fakeAWS) EnableLightsailIPv6(ctx context.Context, region, instanceName 
 	f.actions = append(f.actions, "enable-ipv6:lightsail")
 	return &aws.IPv6EnableOutcome{IPv6Address: "2001:db8::2"}, nil
 }
+func (f *fakeAWS) DeployEC2(ctx context.Context, region, vpcID, osValue string, credential aws.Credential, enableIPv6 bool, progress func(stage, message string)) (*aws.DeployResult, error) {
+	f.actions = append(f.actions, "deploy-ec2:"+region)
+	return &aws.DeployResult{InstanceID: "i-deploy", State: "running", PublicIP: "203.0.113.30", SubnetID: vpcID, Ready: true, Warnings: []string{}}, nil
+}
 func (f *fakeAWS) EnableRegion(ctx context.Context, region string) error {
 	f.actions = append(f.actions, "enable-region:"+region)
 	return nil
