@@ -6,7 +6,7 @@
 
 - **認證**：authentik OIDC（Authorization Code + PKCE S256 + nonce + state 單次消費）、伺服器端 session（DB 只存 SHA-256）、CSRF 同步器 token、Origin 檢查、CLI 一次性應急登入。
 - **帳號**：AWS 與 OCI 帳號 CRUD，憑證以 AES-256-GCM 加密存 SQLite；AAD 沿用舊版 `aws-console-credentials:v1` / `oci-console-credentials:v1`，可直接解密既有 D1 密文。SSO（OIDC）設定可在 UI 編輯、測試 discovery／JWKS／client 認證並清除 `owner_sub` 鎖定；代理池支援 HTTP／HTTPS／SOCKS5 管理、連線測試（出口 IP／延遲）與帳號綁定欄位；AWS opt-in Region 可從帳號頁送出開通。
-- **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止。
+- **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止、公網 IP 更換（EC2 stop/start、Lightsail 靜態 IP 重配或 stop/start）。
 - **OCI**：執行個體清單（多帳號／多區域快取）、單台查詢、五種電源操作。
 - **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
 - **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail（非同步任務，避開 Cloudflare 100 秒限制）。
@@ -18,7 +18,7 @@
 
 ### 尚未包含（M3 後續）
 
-EC2/Lightsail/OCI 部署與 SSE、Wavelength 建機、DDNS、Captcha、代理套用至 AWS／OCI SDK 請求、SSH 公鑰、OCI 分享目標與 Lightsail 靜態 IP 換 IP。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼已於 M3.1–M3.4 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
+EC2/Lightsail/OCI 部署與 SSE、Wavelength 建機、EC2／Lightsail IPv6 開通、DDNS、Captcha、代理套用至 AWS／OCI SDK 請求、SSH 公鑰、OCI 分享目標。Lightsail 防火牆、分享連結、EC2 安全組／ENI、OCI 網路、保留 IP、流量監控、成本與配額、IAM／租戶、IPv6／防火牆／root 密碼已於 M3.1–M3.4 完成。阿里雲守護的 S3 備份 UI、加密備份/還原 UI、per-instance 日誌與 Telegram 設定仍由 `guardhome/config.json` 管理，尚未搬進新面板。
 
 ## 建置
 

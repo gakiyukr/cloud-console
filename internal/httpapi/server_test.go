@@ -61,6 +61,14 @@ func (f *fakeAWS) LightsailAction(ctx context.Context, region, name, action stri
 	f.actions = append(f.actions, "lightsail:"+action)
 	return nil
 }
+func (f *fakeAWS) RotateEC2PublicIP(ctx context.Context, region, instanceID string, includeIPv6 bool) (*aws.RotateIPOutcome, error) {
+	f.actions = append(f.actions, "rotate-ip:ec2")
+	return &aws.RotateIPOutcome{PreviousIP: "203.0.113.10", NewIP: "203.0.113.11", Method: "stop-start"}, nil
+}
+func (f *fakeAWS) RotateLightsailPublicIP(ctx context.Context, region, instanceName string, includeIPv6 bool) (*aws.RotateIPOutcome, error) {
+	f.actions = append(f.actions, "rotate-ip:lightsail")
+	return &aws.RotateIPOutcome{PreviousIP: "203.0.113.20", NewIP: "203.0.113.21", Method: "static-reassign"}, nil
+}
 func (f *fakeAWS) EnableRegion(ctx context.Context, region string) error {
 	f.actions = append(f.actions, "enable-region:"+region)
 	return nil

@@ -45,6 +45,8 @@ type AWSClient interface {
 	ListNetworkInterfaces(ctx context.Context, region, vpcID string) ([]aws.NetworkInterface, error)
 	ReplaceNetworkInterfaceGroups(ctx context.Context, region, networkInterfaceID string, groupIDs []string) ([]string, error)
 	EnableRegion(ctx context.Context, region string) error
+	RotateEC2PublicIP(ctx context.Context, region, instanceID string, includeIPv6 bool) (*aws.RotateIPOutcome, error)
+	RotateLightsailPublicIP(ctx context.Context, region, instanceName string, includeIPv6 bool) (*aws.RotateIPOutcome, error)
 }
 
 // OCIClient 是 handler 需要的 OCI 能力。
@@ -186,6 +188,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/machines", s.mutation(s.handleMachinesCreate))
 	mux.HandleFunc("DELETE /api/machines/{id}", s.mutation(s.handleMachinesDelete))
 	mux.HandleFunc("POST /api/machines/{id}/action", s.mutation(s.handleMachinesAction))
+	mux.HandleFunc("POST /api/machines/{id}/reboot-ip", s.mutation(s.handleMachineRebootIP))
 	mux.HandleFunc("GET /api/machines/{id}/firewall/rules", s.protected(s.handleFirewallRulesList))
 	mux.HandleFunc("POST /api/machines/{id}/firewall", s.mutation(s.handleFirewallOpenAll))
 	mux.HandleFunc("POST /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleCreate))
