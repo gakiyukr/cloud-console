@@ -15,6 +15,7 @@ import SecurityGroupsPage from './pages/SecurityGroups'
 import NetworkPage from './pages/Network'
 import ReservedIPsPage from './pages/ReservedIPs'
 import ObservabilityPage from './pages/Observability'
+import TenantPage from './pages/Tenant'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -48,6 +49,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/network" element={<NetworkPage />} />
           <Route path="/reserved-ips" element={<ReservedIPsPage />} />
           <Route path="/observability" element={<ObservabilityPage />} />
+          <Route path="/tenant" element={<TenantPage />} />
           <Route path="/aliyun" element={<AliyunPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />

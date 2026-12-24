@@ -974,3 +974,9 @@ func DeleteInstanceAlias(conn *sql.DB, instanceID string) error {
 	_, err := conn.Exec(`DELETE FROM instance_aliases WHERE instance_id = ?`, instanceID)
 	return err
 }
+
+// UpdateOCIPlanType 快取 tenancy 套餐類型（非交易資料，失敗不影響呼叫端）。
+func UpdateOCIPlanType(conn *sql.DB, id int64, planType string) error {
+	_, err := conn.Exec(`UPDATE oci_accounts SET plan_type = ?, updated_at = datetime('now') WHERE id = ?`, planType, id)
+	return err
+}

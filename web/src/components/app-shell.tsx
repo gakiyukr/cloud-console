@@ -58,6 +58,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/network", label: "虛擬網路", icon: Network },
       { href: "/reserved-ips", label: "保留 IP", icon: Globe2 },
       { href: "/observability", label: "監控", icon: Activity },
+      { href: "/tenant", label: "租戶與 IAM", icon: Users },
     ],
   },
   {

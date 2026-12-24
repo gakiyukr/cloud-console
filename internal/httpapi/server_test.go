@@ -216,6 +216,42 @@ func (f *fakeOCI) QueryLimits(ctx context.Context, region, compartment, service 
 		Services: []string{"compute"}, Warnings: []string{},
 	}, nil
 }
+func (f *fakeOCI) GetTenancy(ctx context.Context, region string) (*oci.Tenancy, error) {
+	return &oci.Tenancy{ID: "ocid1.tenancy.oc1..t", Name: "test-tenancy", HomeRegionKey: "FRA"}, nil
+}
+func (f *fakeOCI) ListIAMUsers(ctx context.Context, region string) ([]oci.IAMUser, error) {
+	return []oci.IAMUser{{ID: "ocid1.user.oc1..u", Name: "alice", Email: "alice@example.com", State: "ACTIVE"}}, nil
+}
+func (f *fakeOCI) CreateIAMUser(ctx context.Context, region, name, email, description string, admin bool) (*oci.IAMUser, error) {
+	return &oci.IAMUser{ID: "ocid1.user.oc1..new", Name: name, Email: email, Description: description, State: "ACTIVE", AdminGroupID: "ocid1.group.oc1..a"}, nil
+}
+func (f *fakeOCI) UpdateIAMUser(ctx context.Context, region, userID string, email, description *string) error {
+	f.actions = append(f.actions, "oci:iam-update")
+	return nil
+}
+func (f *fakeOCI) DeleteIAMUser(ctx context.Context, region, userID string) error {
+	f.actions = append(f.actions, "oci:iam-delete")
+	return nil
+}
+func (f *fakeOCI) ResetIAMUserPassword(ctx context.Context, region, userID string) (string, error) {
+	return "one-time-password", nil
+}
+func (f *fakeOCI) ClearIAMUserAPIKeys(ctx context.Context, region, userID string) (int, error) {
+	return 2, nil
+}
+func (f *fakeOCI) GetPlanType(ctx context.Context, region string) (*oci.PlanType, error) {
+	return &oci.PlanType{PlanType: "PAYG", AccountType: "CORPORATE"}, nil
+}
+func (f *fakeOCI) GetIAMSettings(ctx context.Context, region string) (*oci.IAMSettings, error) {
+	days := 90
+	return &oci.IAMSettings{PasswordExpiresAfter: &days, Recipients: []string{"ops@example.com"}, DomainURL: "https://idcs.example.com"}, nil
+}
+func (f *fakeOCI) SetIAMPasswordExpiry(ctx context.Context, region string, days int) (int, error) {
+	return days, nil
+}
+func (f *fakeOCI) SetIAMNotificationRecipients(ctx context.Context, region string, recipients []string) ([]string, error) {
+	return recipients, nil
+}
 func intPtr(value int) *int { return &value }
 
 type client struct {

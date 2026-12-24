@@ -77,6 +77,17 @@ type OCIClient interface {
 	GetMonthlyTraffic(ctx context.Context, region, compartment, vnicID string, year, month int) (float64, float64, error)
 	GetCostAnalysis(ctx context.Context, region, startDate, endDate, granularity, queryType, reportType string) (*oci.CostAnalysis, error)
 	QueryLimits(ctx context.Context, region, compartment, service string) (*oci.LimitsReport, error)
+	GetTenancy(ctx context.Context, region string) (*oci.Tenancy, error)
+	ListIAMUsers(ctx context.Context, region string) ([]oci.IAMUser, error)
+	CreateIAMUser(ctx context.Context, region, name, email, description string, admin bool) (*oci.IAMUser, error)
+	UpdateIAMUser(ctx context.Context, region, userID string, email, description *string) error
+	DeleteIAMUser(ctx context.Context, region, userID string) error
+	ResetIAMUserPassword(ctx context.Context, region, userID string) (string, error)
+	ClearIAMUserAPIKeys(ctx context.Context, region, userID string) (int, error)
+	GetPlanType(ctx context.Context, region string) (*oci.PlanType, error)
+	GetIAMSettings(ctx context.Context, region string) (*oci.IAMSettings, error)
+	SetIAMPasswordExpiry(ctx context.Context, region string, days int) (int, error)
+	SetIAMNotificationRecipients(ctx context.Context, region string, recipients []string) ([]string, error)
 }
 
 // Deps 是伺服器依賴；測試可替換 factory。
@@ -170,6 +181,14 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/oci-accounts/{id}/traffic/summary", s.protected(s.handleOCITrafficSummary))
 	mux.HandleFunc("GET /api/oci-accounts/{id}/cost", s.protected(s.handleOCICost))
 	mux.HandleFunc("GET /api/oci-accounts/{id}/limits", s.protected(s.handleOCILimits))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/tenant", s.protected(s.handleOCITenant))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/iam/users", s.protected(s.handleOCIUsersList))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/iam/users", s.mutation(s.handleOCIUsersCreate))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/iam/users/{uid}/action", s.mutation(s.handleOCIUserAction))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/iam/settings", s.protected(s.handleOCIAMSettings))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/iam/settings/password-expiry", s.mutation(s.handleOCIPasswordExpirySet))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/iam/settings/notification-recipients", s.mutation(s.handleOCINotificationRecipientsSet))
+	mux.HandleFunc("POST /api/oci-accounts/{id}/plan-type", s.mutation(s.handleOCIPlanType))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
 	mux.HandleFunc("GET /api/instances/{id}/alias", s.protected(s.handleInstanceAliasGet))
