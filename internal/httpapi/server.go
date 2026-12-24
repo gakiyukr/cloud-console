@@ -67,6 +67,12 @@ type OCIClient interface {
 	AddNetworkRule(ctx context.Context, region, listID string, input oci.NetworkRuleInput) (bool, error)
 	EditNetworkRule(ctx context.Context, region, listID, direction, ruleKey string, input oci.NetworkRuleInput) error
 	RemoveNetworkRule(ctx context.Context, region, listID, direction, ruleKey string) error
+	ListReservedPublicIPs(ctx context.Context, region, compartment string) ([]oci.ReservedIP, error)
+	CreateReservedPublicIP(ctx context.Context, region, compartment, displayName, privateIPID string) (*oci.ReservedIP, error)
+	UpdateReservedPublicIP(ctx context.Context, region, id, privateIPID, displayName string) (*oci.ReservedIP, error)
+	DeleteReservedPublicIP(ctx context.Context, region, id string) error
+	ReleaseEphemeralForPrivateIP(ctx context.Context, region, compartment, privateIPID, keepID string) error
+	ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error)
 }
 
 // Deps 是伺服器依賴；測試可替換 factory。
@@ -151,6 +157,11 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleCreate))
 	mux.HandleFunc("PATCH /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleUpdate))
 	mux.HandleFunc("DELETE /api/machines/{id}/firewall/rules", s.mutation(s.handleFirewallRuleDelete))
+	mux.HandleFunc("GET /api/reserved-ips", s.protected(s.handleReservedIPsList))
+	mux.HandleFunc("POST /api/reserved-ips", s.mutation(s.handleReservedIPCreate))
+	mux.HandleFunc("PUT /api/reserved-ips/{id}", s.mutation(s.handleReservedIPUpdate))
+	mux.HandleFunc("DELETE /api/reserved-ips/{id}", s.mutation(s.handleReservedIPDelete))
+	mux.HandleFunc("GET /api/oci-accounts/{id}/vnics", s.protected(s.handleOCIVNICsList))
 	mux.HandleFunc("GET /api/instances", s.protected(s.handleInstancesList))
 	mux.HandleFunc("GET /api/instances/{id}", s.protected(s.handleInstanceGet))
 	mux.HandleFunc("GET /api/instances/{id}/alias", s.protected(s.handleInstanceAliasGet))
