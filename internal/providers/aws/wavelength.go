@@ -343,3 +343,109 @@ func instanceNameTag(tags []ec2types.Tag) string {
 	}
 	return ""
 }
+
+type WavelengthForwarderResult struct {
+	InstanceID      string `json:"instance_id"`
+	PublicIP        string `json:"public_ip_address"`
+	PublicDNS       string `json:"public_dns_name"`
+	ListenPort      int    `json:"listen_port"`
+	SSHCommand      string `json:"ssh_command"`
+	TargetID        string `json:"target_instance_id"`
+	TargetPrivateIP string `json:"target_private_ip"`
+}
+
+// DeployWavelengthForwarder 在一般區域建立 t3.nano，將指定埠 DNAT 到 WL 執行個體的 22。
+func (p *Provider) DeployWavelengthForwarder(ctx context.Context, region, zone, vpcID, targetInstanceID, osValue string, credential Credential, progress func(stage, message string)) (*WavelengthForwarderResult, error) {
+	client := p.ec2Client(region)
+	report := func(stage, message string) {
+		if progress != nil {
+			progress(stage, message)
+		}
+	}
+	target, err := describeEC2Instance(ctx, client, targetInstanceID)
+	if err != nil {
+		return nil, fmt.Errorf("找不到指定的 Wavelength 執行個體: %w", err)
+	}
+	if target.Placement == nil || aws.ToString(target.Placement.AvailabilityZone) != zone {
+		return nil, fmt.Errorf("選中的執行個體不屬於指定 Zone")
+	}
+	if aws.ToString(target.VpcId) != vpcID {
+		return nil, fmt.Errorf("選中的執行個體不屬於指定 VPC")
+	}
+	targetPrivateIP := aws.ToString(target.PrivateIpAddress)
+	if targetPrivateIP == "" {
+		return nil, fmt.Errorf("選中的執行個體沒有私網 IP")
+	}
+	def, ok := osDefinition(osValue)
+	if !ok {
+		return nil, fmt.Errorf("不支援的作業系統: %s", osValue)
+	}
+	report("preparing_forwarder", "準備區域型 SSH forwarder…")
+	image, _, err := resolveDeployImage(ctx, client, def)
+	if err != nil {
+		return nil, err
+	}
+	subnetID, err := ensureDeploySubnet(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	securityGroupID, err := ensureDeploySecurityGroup(ctx, client, vpcID)
+	if err != nil {
+		return nil, err
+	}
+	listenPort := 20000 + int(time.Now().UnixNano()%40000)
+	userData := buildForwarderUserData(credential, targetPrivateIP, listenPort)
+	report("forwarder_launched", "建立 forwarder 執行個體…")
+	output, err := client.RunInstances(ctx, &ec2.RunInstancesInput{
+		ImageId: image.ImageId, InstanceType: ec2types.InstanceType("t3.nano"),
+		MinCount: aws.Int32(1), MaxCount: aws.Int32(1),
+		UserData: aws.String(base64.StdEncoding.EncodeToString([]byte(userData))),
+		NetworkInterfaces: []ec2types.InstanceNetworkInterfaceSpecification{{
+			DeviceIndex: aws.Int32(0), SubnetId: aws.String(subnetID),
+			AssociatePublicIpAddress: aws.Bool(true), Groups: []string{securityGroupID},
+		}},
+		TagSpecifications: []ec2types.TagSpecification{{
+			ResourceType: ec2types.ResourceTypeInstance,
+			Tags:         []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("cloud-console-forwarder-" + zone)}},
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("forwarder 啟動失敗: %w", err)
+	}
+	if len(output.Instances) == 0 {
+		return nil, fmt.Errorf("forwarder 啟動失敗：未回傳執行個體")
+	}
+	forwarderID := aws.ToString(output.Instances[0].InstanceId)
+	result := &WavelengthForwarderResult{
+		InstanceID: forwarderID, ListenPort: listenPort, TargetID: targetInstanceID, TargetPrivateIP: targetPrivateIP,
+	}
+	report("waiting_for_forwarder_running", "等待 forwarder running…")
+	for attempt := 0; attempt < 40; attempt++ {
+		time.Sleep(3 * time.Second)
+		instance, err := describeEC2Instance(ctx, client, forwarderID)
+		if err != nil {
+			continue
+		}
+		if instance.State != nil && instance.State.Name == ec2types.InstanceStateNameRunning {
+			result.PublicIP = aws.ToString(instance.PublicIpAddress)
+			result.PublicDNS = aws.ToString(instance.PublicDnsName)
+			break
+		}
+	}
+	if result.PublicIP == "" {
+		return nil, fmt.Errorf("等待 forwarder 取得公網 IP 逾時")
+	}
+	result.SSHCommand = fmt.Sprintf("ssh -p %d root@%s", listenPort, result.PublicDNS)
+	report("completed", "forwarder 部署完成")
+	return result, nil
+}
+
+func buildForwarderUserData(credential Credential, targetPrivateIP string, listenPort int) string {
+	base := buildDeployCloudInit(credential)
+	// 以 cloud-config 的 runcmd 追加轉送規則（保留原憑證設定）。
+	return strings.Replace(base, "runcmd:\n", "runcmd:\n"+
+		"  - sysctl -w net.ipv4.ip_forward=1\n"+
+		"  - printf 'net.ipv4.ip_forward=1\n' > /etc/sysctl.d/99-wavelength-forwarder.conf\n"+
+		fmt.Sprintf("  - iptables -t nat -A PREROUTING -p tcp --dport %d -j DNAT --to-destination %s:22\n", listenPort, targetPrivateIP)+
+		fmt.Sprintf("  - iptables -t nat -A POSTROUTING -p tcp -d %s --dport 22 -j MASQUERADE\n", targetPrivateIP), 1)
+}

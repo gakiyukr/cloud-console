@@ -95,6 +95,10 @@ func (f *fakeAWS) ListWavelengthSubnets(ctx context.Context, region, vpcID, zone
 func (f *fakeAWS) InitializeWavelengthZone(ctx context.Context, region, zone, vpcID string) (*aws.WavelengthInitResult, error) {
 	return &aws.WavelengthInitResult{Zone: zone, SubnetID: "subnet-wl1", CarrierGatewayID: "cagw-1", RouteTableID: "rtb-1", SecurityGroupID: "sg-1"}, nil
 }
+func (f *fakeAWS) DeployWavelengthForwarder(ctx context.Context, region, zone, vpcID, targetInstanceID, osValue string, credential aws.Credential, progress func(stage, message string)) (*aws.WavelengthForwarderResult, error) {
+	f.actions = append(f.actions, "deploy-forwarder:"+targetInstanceID)
+	return &aws.WavelengthForwarderResult{InstanceID: "i-forwarder", PublicIP: "203.0.113.50", PublicDNS: "ec2.example.com", ListenPort: 22222, TargetID: targetInstanceID}, nil
+}
 func (f *fakeAWS) ListWavelengthInstances(ctx context.Context, region, zone, vpcID string) ([]map[string]any, error) {
 	return []map[string]any{{"id": "i-wl1", "name": "wl", "state": "running", "publicIpAddress": "155.146.1.1"}}, nil
 }

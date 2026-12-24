@@ -118,16 +118,17 @@ func (s *Server) handleWavelengthInit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AccountID      int64  `json:"account_id"`
-		Region         string `json:"region"`
-		Zone           string `json:"zone"`
-		VPCID          string `json:"vpc_id"`
-		SubnetID       string `json:"subnet_id"`
-		OS             string `json:"os"`
-		InstanceType   string `json:"instance_type"`
-		CredentialType string `json:"credential_type"`
-		SSHKeyID       int64  `json:"ssh_key_id"`
-		RootPassword   string `json:"root_password"`
+		AccountID       int64  `json:"account_id"`
+		Region          string `json:"region"`
+		Zone            string `json:"zone"`
+		VPCID           string `json:"vpc_id"`
+		SubnetID        string `json:"subnet_id"`
+		OS              string `json:"os"`
+		InstanceType    string `json:"instance_type"`
+		EnableForwarder bool   `json:"enable_forwarder"`
+		CredentialType  string `json:"credential_type"`
+		SSHKeyID        int64  `json:"ssh_key_id"`
+		RootPassword    string `json:"root_password"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "請求內容無效。")
@@ -184,8 +185,20 @@ func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) 
 		management["registered"] = true
 		management["machineId"] = machineID
 	}
+	var forwarder any
+	if body.EnableForwarder && result.Ready {
+		if fw, fwErr := client.DeployWavelengthForwarder(r.Context(), strings.TrimSpace(body.Region), strings.TrimSpace(body.Zone),
+			body.VPCID, result.InstanceID, strings.TrimSpace(body.OS), credential,
+			func(stage, message string) { stream.progress(stage, message) }); fwErr == nil {
+			forwarder = map[string]any{
+				"instance_id": fw.InstanceID, "public_ip_address": fw.PublicIP,
+				"public_dns_name": fw.PublicDNS, "listen_port": fw.ListenPort, "ssh_command": fw.SSHCommand,
+			}
+		}
+	}
 	stream.result(map[string]any{
 		"instance_id": result.InstanceID, "state": result.State, "carrier_ip": result.CarrierIP,
+		"forwarder":          forwarder,
 		"private_ip_address": result.PrivateIP, "private_dns_name": result.PrivateDNS,
 		"subnet_id": result.SubnetID, "security_group_id": result.SecurityGroupID,
 		"instance_type": result.InstanceType, "username": result.Username,
@@ -242,4 +255,88 @@ func (s *Server) handleWavelengthInstances(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"instances": instances})
+}
+
+func (s *Server) handleWavelengthForwarder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AccountID      int64  `json:"account_id"`
+		Region         string `json:"region"`
+		Zone           string `json:"zone"`
+		VPCID          string `json:"vpc_id"`
+		InstanceID     string `json:"instance_id"`
+		OS             string `json:"os"`
+		CredentialType string `json:"credential_type"`
+		SSHKeyID       int64  `json:"ssh_key_id"`
+		RootPassword   string `json:"root_password"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "請求內容無效。")
+		return
+	}
+	if strings.TrimSpace(body.Region) == "" || strings.TrimSpace(body.Zone) == "" || !strings.HasPrefix(body.VPCID, "vpc-") ||
+		!strings.HasPrefix(body.InstanceID, "i-") || strings.TrimSpace(body.OS) == "" {
+		writeError(w, http.StatusBadRequest, "Region／Zone／VPC／執行個體／OS 為必填")
+		return
+	}
+	credential := aws.Credential{Type: strings.ToLower(strings.TrimSpace(body.CredentialType))}
+	switch credential.Type {
+	case "ssh_key":
+		key, err := store.GetSSHPublicKey(s.deps.DB, body.SSHKeyID)
+		if err != nil || key == nil {
+			writeError(w, http.StatusBadRequest, "找不到指定的 SSH 公鑰。")
+			return
+		}
+		credential.Keys = []string{key.PublicKey}
+	case "password":
+		if len(body.RootPassword) < 8 || len(body.RootPassword) > 128 {
+			writeError(w, http.StatusBadRequest, "root 密碼長度須為 8-128")
+			return
+		}
+		credential.Password = body.RootPassword
+	default:
+		writeError(w, http.StatusBadRequest, "登入憑證類型無效。")
+		return
+	}
+	accountPtr := body.AccountID
+	account, client, err := s.awsFor(r.Context(), &accountPtr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stream := newSSEStream(w)
+	result, forwardErr := client.DeployWavelengthForwarder(r.Context(), strings.TrimSpace(body.Region), strings.TrimSpace(body.Zone),
+		body.VPCID, body.InstanceID, strings.TrimSpace(body.OS), credential,
+		func(stage, message string) { stream.progress(stage, message) })
+	if forwardErr != nil {
+		detail := forwardErr.Error()
+		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+			Action: "deploy_forwarder", AWSAccountID: &account.ID, Region: &body.Region,
+			InstanceID: &body.InstanceID, Status: "failure", Detail: &detail,
+		})
+		stream.failure("forwarder 部署失敗：" + forwardErr.Error())
+		return
+	}
+	management := map[string]any{"registered": false}
+	if machineID, err := store.CreateMachine(s.deps.DB, store.Machine{
+		AWSAccountID: &account.ID, Region: body.Region, InstanceID: result.InstanceID,
+		Name: body.Zone + "-forwarder", Platform: "ec2",
+	}); err == nil {
+		management["registered"] = true
+		management["machineId"] = machineID
+	}
+	stream.result(map[string]any{
+		"target_instance_id": result.TargetID, "target_private_ip": result.TargetPrivateIP,
+		"forwarder": map[string]any{
+			"instance_id": result.InstanceID, "public_ip_address": result.PublicIP,
+			"public_dns_name": result.PublicDNS, "listen_port": result.ListenPort,
+			"ssh_command": result.SSHCommand,
+		},
+		"management": management,
+	})
+	raw, _ := json.Marshal(map[string]any{"forwarder_instance_id": result.InstanceID, "listen_port": result.ListenPort})
+	detail := string(raw)
+	_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{
+		Action: "deploy_forwarder", AWSAccountID: &account.ID, Region: &body.Region,
+		InstanceID: &result.InstanceID, Status: "success", Detail: &detail,
+	})
 }
