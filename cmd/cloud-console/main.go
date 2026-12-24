@@ -231,6 +231,46 @@ func admin(cfg appconfig.Config, args []string) {
 			log.Fatalf("寫入 SSO 設定失敗: %v", err)
 		}
 		fmt.Println("SSO 設定已寫入 sso_config（owner_sub 保留原值）")
+	case "check-credentials":
+		awsAccounts, err := store.ListAWSAccounts(conn)
+		if err != nil {
+			log.Fatalf("讀取 AWS 帳號失敗: %v", err)
+		}
+		awsOK, awsFail := 0, 0
+		for _, account := range awsAccounts {
+			plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
+			var value struct {
+				AccessKeyID     string `json:"accessKeyId"`
+				SecretAccessKey string `json:"secretAccessKey"`
+			}
+			if err == nil && json.Unmarshal(plain, &value) == nil && value.AccessKeyID != "" && value.SecretAccessKey != "" {
+				awsOK++
+			} else {
+				awsFail++
+				fmt.Printf("AWS 帳號 %q（%s）無法解密\n", account.Name, account.AccessKeyHint)
+			}
+		}
+		ociAccounts, err := store.ListOCIAccounts(conn)
+		if err != nil {
+			log.Fatalf("讀取 OCI 帳號失敗: %v", err)
+		}
+		ociOK, ociFail := 0, 0
+		for _, account := range ociAccounts {
+			plain, err := appcrypto.Decrypt(key, account.KeyCiphertext, account.KeyIV, appcrypto.OCIAAD)
+			var value struct {
+				PrivateKeyPEM string `json:"privateKeyPem"`
+			}
+			if err == nil && json.Unmarshal(plain, &value) == nil && value.PrivateKeyPEM != "" {
+				ociOK++
+			} else {
+				ociFail++
+				fmt.Printf("OCI 帳號 %q（%s）無法解密\n", account.Name, account.KeyHint)
+			}
+		}
+		fmt.Printf("AWS 憑證：%d 可解密、%d 失敗；OCI 憑證：%d 可解密、%d 失敗\n", awsOK, awsFail, ociOK, ociFail)
+		if awsFail > 0 || ociFail > 0 {
+			os.Exit(1)
+		}
 	case "reset-sub":
 		result, err := conn.Exec(`UPDATE sso_config SET owner_sub = '', updated_at = datetime('now') WHERE id = 1`)
 		if err != nil {
@@ -251,6 +291,7 @@ serve                       啟動 HTTP 服務（OIDC + 多雲 API + SPA）
 admin emergency-login       產生一次性應急登入連結
 admin emergency-revoke      撤銷所有未使用應急 token 與 session
 admin set-oidc              寫入 OIDC/SSO 設定
+admin check-credentials     檢查既有憑證能否以目前金鑰解密
 admin reset-sub             清除 owner_sub 鎖定
 version                     顯示版本
 `)

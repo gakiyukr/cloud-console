@@ -86,6 +86,14 @@ scripts/import-d1.sh backup.sql data/cloud-console.db
 
 匯入後必須使用與舊 Worker 相同的 `CREDENTIAL_ENCRYPTION_KEY`，否則既有 AWS/OCI 憑證無法解密。`scripts/import-d1.sh` 只在新 DB 檔不存在時執行，避免覆蓋。
 
+可用下列命令檢查（不會印出任何 secret）：
+
+```bash
+CREDENTIAL_ENCRYPTION_KEY='<舊 Worker 的 key>' DB_PATH=data/cloud-console.db   ./dist/cloud-console admin check-credentials
+```
+
+輸出會顯示 AWS/OCI 各有幾筆可解密；全部可解密才代表金鑰正確。若舊 key 已遺失，只能在新面板重新輸入各帳號的 AK/SK（舊密文保留但無法使用）。
+
 ## 測試
 
 ```bash
