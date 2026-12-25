@@ -309,6 +309,9 @@ func (f *fakeOCI) ListCreateOptions(ctx context.Context, region, compartment str
 		Networks:            []oci.NetworkOption{{VcnID: "ocid1.vcn.oc1..v", VcnName: "main", Subnets: []oci.SubnetOption{{ID: "ocid1.subnet.oc1..s", DisplayName: "subnet"}}}},
 	}, nil
 }
+func (f *fakeOCI) ListCompartments(ctx context.Context, region, tenancy string) ([]oci.CompartmentOption, error) {
+	return []oci.CompartmentOption{{ID: tenancy, Name: "root", IsRoot: true}}, nil
+}
 func (f *fakeOCI) ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error) {
 	return []map[string]any{{"id": "ocid1.image.oc1..i", "displayName": "Oracle Linux 9", "os": "Oracle Linux", "osVersion": "9"}}, nil
 }

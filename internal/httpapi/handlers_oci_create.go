@@ -21,9 +21,18 @@ func (s *Server) handleOCICreateOptions(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadGateway, "讀取建機選項失敗: "+err.Error())
 		return
 	}
+	domains := make([]map[string]string, 0, len(options.AvailabilityDomains))
+	for _, name := range options.AvailabilityDomains {
+		domains = append(domains, map[string]string{"name": name})
+	}
+	compartments, _ := client.ListCompartments(r.Context(), region, account.TenancyOCID)
+	if compartments == nil {
+		compartments = []oci.CompartmentOption{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"availabilityDomains": options.AvailabilityDomains, "shapes": options.Shapes,
-		"networks": options.Networks, "compartmentOcid": compartment, "region": region, "accountId": account.ID,
+		"availabilityDomains": domains, "shapes": options.Shapes,
+		"networks": options.Networks, "compartments": compartments,
+		"compartmentOcid": compartment, "region": region, "accountId": account.ID,
 	})
 }
 
@@ -146,7 +155,9 @@ func (s *Server) handleOCICreateInstance(w http.ResponseWriter, r *http.Request)
 		InstanceID: &instance.ID, DisplayName: &displayName, Status: "success", Detail: &detail,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "instance": instance, "ipv6Warning": nilIfEmpty(ipv6Warning),
-		"message": "執行個體建立中（PROVISIONING），請稍後重新整理確認。",
+		"ok": true, "instance": instance, "instanceId": instance.ID,
+		"lifecycleState": instance.LifecycleState, "region": region,
+		"ipv6Warning": nilIfEmpty(ipv6Warning),
+		"message":     "執行個體建立中（PROVISIONING），請稍後重新整理確認。",
 	})
 }

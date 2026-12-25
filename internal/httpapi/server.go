@@ -104,6 +104,7 @@ type OCIClient interface {
 	QueryLimits(ctx context.Context, region, compartment, service string) (*oci.LimitsReport, error)
 	ListCreateOptions(ctx context.Context, region, compartment string) (*oci.CreateOptions, error)
 	ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error)
+	ListCompartments(ctx context.Context, region, tenancy string) ([]oci.CompartmentOption, error)
 	LaunchInstance(ctx context.Context, region string, input oci.LaunchInput) (*oci.Instance, error)
 	InitializeNetwork(ctx context.Context, region, compartment string) (*oci.NetworkInitResult, error)
 	ListBootVolumes(ctx context.Context, region, compartment string) ([]oci.BootVolumeItem, error)

@@ -11,8 +11,8 @@ import (
 
 type ShapeOption struct {
 	Shape       string  `json:"shape"`
-	OCPUs       float32 `json:"ocpus"`
-	MemoryInGBs float32 `json:"memoryInGBs"`
+	OCPUs       float32 `json:"defaultOcpus"`
+	MemoryInGBs float32 `json:"defaultMemoryInGBs"`
 	IsFlex      bool    `json:"isFlex"`
 }
 
@@ -218,4 +218,43 @@ func int64Value(value *int64) int64 {
 		return 0
 	}
 	return *value
+}
+
+type CompartmentOption struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	IsRoot bool   `json:"isRoot"`
+}
+
+func (p *Provider) ListCompartments(ctx context.Context, region, tenancy string) ([]CompartmentOption, error) {
+	client, err := p.identityClient(region)
+	if err != nil {
+		return nil, err
+	}
+	out := []CompartmentOption{}
+	var page *string
+	for i := 0; i < 20; i++ {
+		response, err := client.ListCompartments(ctx, identity.ListCompartmentsRequest{
+			CompartmentId: common.String(tenancy), CompartmentIdInSubtree: common.Bool(true),
+			AccessLevel: identity.ListCompartmentsAccessLevelAccessible, Limit: common.Int(100), Page: page,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range response.Items {
+			if item.LifecycleState != identity.CompartmentLifecycleStateActive {
+				continue
+			}
+			id := strValue(item.Id)
+			if id == "" {
+				continue
+			}
+			out = append(out, CompartmentOption{ID: id, Name: strValue(item.Name), IsRoot: id == tenancy})
+		}
+		page = response.OpcNextPage
+		if page == nil {
+			break
+		}
+	}
+	return out, nil
 }
