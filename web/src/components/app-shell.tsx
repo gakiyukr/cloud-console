@@ -14,7 +14,6 @@ import {
   LogOut,
   Menu,
   Network,
-  Radio,
   ScrollText,
   Server,
   Shield,
@@ -50,7 +49,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/ec2", label: "EC2", icon: Server },
       { href: "/lightsail", label: "Lightsail", icon: Zap },
       { href: "/security-groups", label: "防火牆", icon: Shield },
-      { href: "/wavelength", label: "Wavelength", icon: Radio },
     ],
   },
   {
