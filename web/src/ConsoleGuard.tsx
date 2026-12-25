@@ -16,12 +16,12 @@ export function ConsoleGuard({ children }: { children: ReactNode }) {
         if (cancelled) return
         if (!payload.authenticated) {
           const next = encodeURIComponent(location.pathname + location.search)
-          navigate(`/login?next=${next}`, { replace: true })
+          navigate(`/auth-error?next=${next}`, { replace: true })
           return
         }
         setReady(true)
       } catch {
-        if (!cancelled) navigate('/login', { replace: true })
+        if (!cancelled) navigate('/auth-error', { replace: true })
       }
     })()
     return () => { cancelled = true }

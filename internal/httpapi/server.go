@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -326,7 +327,52 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("PUT /api/guard/settings", s.mutation(s.handleGuardSettingsPut))
 
 	mux.HandleFunc("GET /", s.handleSPA)
-	return mux
+	return s.ssoRedirect(mux)
+}
+
+// ssoRedirect 讓未登入的 Console 頁面直接跳轉至 IdP；API 與公開頁面不介入。
+func (s *Server) ssoRedirect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !s.requiresConsoleAuth(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if session, err := auth.LookupSession(s.deps.DB, auth.SessionToken(r), s.now()); err == nil && session != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if cfg, err := auth.LoadOIDCConfig(s.deps.DB, s.oidcEnv(), s.deps.Key); err != nil || cfg == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target := r.URL.RequestURI()
+		http.Redirect(w, r, "/api/auth/oidc/start?next="+url.QueryEscape(target), http.StatusFound)
+	})
+}
+
+func (s *Server) requiresConsoleAuth(path string) bool {
+	if path == "" || path == "/" {
+		return true
+	}
+	for _, prefix := range []string{
+		"/api/", "/assets/", "/healthz", "/login", "/auth-error", "/logout",
+		"/emergency", "/setup", "/401", "/403", "/404", "/500", "/503", "/share/",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return false
+		}
+	}
+	if strings.LastIndex(path, "/") >= 0 {
+		last := path[strings.LastIndex(path, "/")+1:]
+		if strings.Contains(last, ".") {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) now() time.Time { return s.deps.Now() }

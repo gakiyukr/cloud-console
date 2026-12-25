@@ -260,7 +260,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   // 登出請求失敗仍清除本地狀態並回登入頁
                 } finally {
                   clearCsrfToken();
-                  router.replace("/login");
+                  router.replace("/logout");
                 }
               }}
             >

@@ -42,32 +42,32 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	cfg, err := auth.LoadOIDCConfig(s.deps.DB, s.oidcEnv(), s.deps.Key)
 	if err != nil || cfg == nil {
-		http.Redirect(w, r, "/login?login_error=configuration", http.StatusFound)
+		http.Redirect(w, r, "/auth-error?login_error=configuration", http.StatusFound)
 		return
 	}
 	if err := auth.StartOIDC(r.Context(), s.deps.DB, cfg, s.deps.Config.BaseURL, w, r); err != nil {
 		logf("OIDC start 失敗: %v", err)
-		http.Redirect(w, r, "/login?login_error=oidc_failed", http.StatusFound)
+		http.Redirect(w, r, "/auth-error?login_error=oidc_failed", http.StatusFound)
 	}
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	cfg, err := auth.LoadOIDCConfig(s.deps.DB, s.oidcEnv(), s.deps.Key)
 	if err != nil || cfg == nil {
-		http.Redirect(w, r, "/login?login_error=configuration", http.StatusFound)
+		http.Redirect(w, r, "/auth-error?login_error=configuration", http.StatusFound)
 		return
 	}
 	result, err := auth.HandleCallback(r.Context(), s.deps.DB, cfg, s.deps.Config.BaseURL, r)
 	if err != nil {
 		logf("OIDC callback 失敗: %v", err)
-		http.Redirect(w, r, "/login?login_error=oidc_failed", http.StatusFound)
+		http.Redirect(w, r, "/auth-error?login_error=oidc_failed", http.StatusFound)
 		return
 	}
 	// 撤銷請求帶的舊 session，避免 session fixation。
 	_ = auth.RevokeSession(s.deps.DB, auth.SessionToken(r), s.now())
 	token, csrf, err := auth.CreateSession(s.deps.DB, "sso", result.Subject, result.Email, result.Username, auth.ClientIP(r), auth.SSOSessionTTL, s.now())
 	if err != nil {
-		http.Redirect(w, r, "/login?login_error=oidc_failed", http.StatusFound)
+		http.Redirect(w, r, "/auth-error?login_error=oidc_failed", http.StatusFound)
 		return
 	}
 	auth.SetSessionCookies(w, token, csrf, auth.SSOSessionTTL, s.deps.Config.CookieSecure)

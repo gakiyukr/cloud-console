@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ToastProvider } from './components/toast-provider'
 import { ConsoleLayout } from './ConsoleLayout'
-import LoginPage from './pages/Login'
+import AuthErrorPage from './pages/AuthError'
+import LogoutPage from './pages/Logout'
 import EmergencyPage from './pages/Emergency'
 import Ec2Page from './pages/Ec2'
 import LightsailPage from './pages/Lightsail'
@@ -51,7 +52,9 @@ createRoot(document.getElementById('root')!).render(
     <ToastProvider />
     <BrowserRouter>
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
+        <Route path="/login" element={<Navigate to="/auth-error" replace />} />
+        <Route path="/auth-error" element={<AuthErrorPage />} />
+        <Route path="/logout" element={<LogoutPage />} />
         <Route path="/emergency" element={<EmergencyPage />} />
         <Route path="/share/:token" element={<ShareViewPage />} />
         <Route element={<ConsoleLayout />}>
