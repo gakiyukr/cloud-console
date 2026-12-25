@@ -24,6 +24,8 @@ import { Chip } from "@/components/chip";
 import { apiFetch, readJson } from "@/lib/api-client";
 import { copyToClipboard, stateBadgeVariant, stateLabel } from "@/lib/machine-display";
 import { ociRegionLabel } from "@/lib/oci-regions";
+import { regionLabel } from "@/lib/regions";
+import { aliyunRegionLabel } from "@/lib/aliyun-regions";
 
 interface Machine {
   id: number
@@ -63,6 +65,8 @@ interface LogEntry {
   instanceId?: string | null
   displayName?: string | null
   region?: string | null
+  ociAccountId?: number | null
+  awsAccountId?: number | null
   detail?: string | null
 }
 
@@ -217,7 +221,7 @@ export default function DashboardPage() {
       cloudColor: "text-foreground",
       id: m.instanceId || `machine-${m.id}`,
       name: m.name || m.instanceId,
-      region: m.region || "—",
+      region: m.region ? regionLabel(m.region) : "—",
       ip: m.publicIpAddress || "—",
       isWl: Boolean(m.isWavelength),
       state: m.state || "未知",
@@ -436,7 +440,7 @@ export default function DashboardPage() {
                             <div className="flex items-center gap-1.5 font-medium text-foreground">
                               <span>{m.name}</span>
                               {m.isWl && (
-                                <Chip variant="secondary" size="sm">WL</Chip>
+                                <Chip variant="secondary" size="sm">Wavelength</Chip>
                               )}
                             </div>
                             <div className="font-mono text-[11px] text-muted truncate max-w-[200px]">
@@ -562,7 +566,7 @@ export default function DashboardPage() {
                                 {log.action}
                               </span>
                               <span className="ml-2 text-muted truncate">
-                                {log.displayName || log.instanceId || log.region || "—"}
+                                {log.displayName || log.instanceId || (log.region ? (log.ociAccountId ? ociRegionLabel(log.region) : log.awsAccountId ? regionLabel(log.region) : aliyunRegionLabel(log.region)) : "—")}
                               </span>
                             </div>
                           </div>

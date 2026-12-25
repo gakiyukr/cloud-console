@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CustomSelect } from "@/components/ui/select";
+import { ociRegionLabel } from "@/lib/oci-regions";
 import { readError, readJson } from "@/lib/api-client";
 
 export interface OciShareTarget {
@@ -163,7 +164,7 @@ export function OciShareTargetPicker({
 
   const selectedKeys = new Set(selected.map(targetKey));
   const accountOptions = accounts.map(account => ({ value: String(account.id), label: account.name }));
-  const regionOptions = regions.map(item => ({ value: item, label: item }));
+  const regionOptions = regions.map(item => ({ value: item, label: ociRegionLabel(item) }));
 
   return (
     <div className="grid gap-2">
@@ -243,8 +244,8 @@ export function OciShareTargetPicker({
                   key={key}
                   className="inline-flex max-w-full items-center gap-1 rounded-full border border-divider px-2 py-1 text-xs"
                 >
-                  <span className="truncate" title={`${target.instanceId} · ${target.region}`}>
-                    {target.displayName || target.instanceId} · {target.region}
+                  <span className="truncate" title={`${target.instanceId} · ${ociRegionLabel(target.region)}`}>
+                    {target.displayName || target.instanceId} · {ociRegionLabel(target.region)}
                   </span>
                   <button
                     type="button"

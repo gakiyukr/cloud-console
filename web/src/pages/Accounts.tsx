@@ -353,11 +353,11 @@ export default function AccountsPage() {
         throw new Error(await readError(response));
       }
       const payload = await readJson<{ message?: string }>(response);
-      toast.success(payload?.message || `已送出開通 ${region} 的請求`);
+      toast.success(payload?.message || `已送出開通 ${regionLabel(region)} 的請求`);
       await loadAccountRegions(regionAccount.id);
       await loadRegionCaches(accounts);
     } catch (error) {
-      toastDanger(error instanceof Error ? error.message : `開通 ${region} 失敗`);
+      toastDanger(error instanceof Error ? error.message : `開通 ${regionLabel(region)} 失敗`);
     } finally {
       setEnablingRegion(null);
     }
@@ -739,7 +739,7 @@ export default function AccountsPage() {
                       <div className="min-w-0">
                         <h4 className="text-base font-semibold">{account.name}</h4>
                         <p className="truncate text-sm text-muted">
-                          {account.region} · 指紋 ····{account.keyHint}
+                          {ociRegionLabel(account.region)} · 指紋 ····{account.keyHint}
                         </p>
                       </div>
                       <div className="flex gap-1">

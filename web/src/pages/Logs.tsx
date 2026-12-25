@@ -11,6 +11,8 @@ import { Table } from "@/components/table-lazy";
 import { NoSsr } from "@/components/no-ssr";
 import { apiFetch, readJson, toastDanger } from "@/lib/api-client";
 import { CustomSelect } from "@/components/ui/select";
+import { regionLabel } from "@/lib/regions";
+import { ociRegionLabel } from "@/lib/oci-regions";
 
 interface OperationLog {
   id: number
@@ -21,6 +23,7 @@ interface OperationLog {
   status: "success" | "failure"
   detail: string | null
   awsAccountId: number | null
+  ociAccountId: number | null
 }
 
 interface AwsAccountOption {
@@ -237,7 +240,7 @@ export default function LogsPage() {
                             <div className="text-xs">{entry.awsAccountId ? `#${entry.awsAccountId}` : "—"}</div>
                           </Table.Cell>
                           <Table.Cell>
-                            <div className="font-mono text-xs">{entry.region || "—"}</div>
+                            <div className="font-mono text-xs">{entry.region ? (entry.ociAccountId ? ociRegionLabel(entry.region) : regionLabel(entry.region)) : "—"}</div>
                             <div className="font-mono text-xs text-muted">{entry.instanceId || "—"}</div>
                           </Table.Cell>
                           <Table.Cell>

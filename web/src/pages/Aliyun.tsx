@@ -4,6 +4,7 @@ import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { aliyunRegionLabel } from '@/lib/aliyun-regions'
 
 type GuardInstance = {
   index: number
@@ -383,7 +384,7 @@ export default function AliyunPage() {
                     <p className="font-medium">{item.name}</p>
                     <p className="text-xs text-default-500">{item.instance_id}</p>
                   </td>
-                  <td className="p-3">{item.region}</td>
+                  <td className="p-3">{aliyunRegionLabel(item.region)}</td>
                   <td className="p-3">
                     <span className={levelClass(item.level)}>{item.status || (item.paused ? '已暫停' : '未知')}</span>
                   </td>

@@ -403,7 +403,7 @@ export default function ReservedIpsPage() {
                 value={accountId}
                 options={accounts.map(account => ({
                   value: String(account.id),
-                  label: `${account.name} (${account.region})`,
+                  label: `${account.name} (${ociRegionLabel(account.region)})`,
                 }))}
                 onChange={val => void handleAccountChange(val)}
               />

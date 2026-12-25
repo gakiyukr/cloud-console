@@ -13,6 +13,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Modal } from "@heroui/react/modal";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { ociRegionLabel } from "@/lib/oci-regions";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OciShareTargetPicker, type OciShareTarget } from "@/components/oci-share-target-picker";
 
@@ -337,7 +338,7 @@ export default function ShareLinksPage() {
                   </span>
                   <span>
                     OCI 實例：
-                    {(link.ociTargets || []).map(target => `${target.displayName || target.instanceId}（${target.region}）`).join("、") || "—"}
+                    {(link.ociTargets || []).map(target => `${target.displayName || target.instanceId}（${ociRegionLabel(target.region)}）`).join("、") || "—"}
                   </span>
                   <span>
                     每日上限：{link.dailyLimit > 0

@@ -375,7 +375,7 @@ export default function TenantPage() {
               value={accountId}
               options={accounts.map(account => ({
                 value: String(account.id),
-                label: `${account.name} (${account.region})`,
+                label: `${account.name} (${ociRegionLabel(account.region)})`,
               }))}
               onChange={value => void handleAccountChange(value)}
             />

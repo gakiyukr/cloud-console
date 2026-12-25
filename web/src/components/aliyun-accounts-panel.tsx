@@ -8,6 +8,7 @@ import { Card } from '@heroui/react/card'
 import { Chip } from '@/components/chip'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { aliyunRegionLabel } from '@/lib/aliyun-regions'
 
 type AliyunAccount = {
   id: number
@@ -133,7 +134,7 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
                 </div>
               </div>
               <div className="grid gap-1 text-xs text-muted">
-                <p>Region：{item.region}</p>
+                <p>Region：{aliyunRegionLabel(item.region)}</p>
                 <p>Secret：•••• {item.secretHint}</p>
                 <p>更新：{item.updatedAt ? item.updatedAt.replace('T', ' ').slice(0, 19) : '—'}</p>
               </div>

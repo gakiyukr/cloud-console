@@ -6,6 +6,7 @@
 // 頁面持有（各平台頁面需要自己的對話框文案），本元件只負責呈現與觸發回呼。
 import { Loader2, RefreshCw } from "lucide-react";
 import { Chip } from "@/components/chip";
+import { regionLabel } from "@/lib/regions";
 import { Button } from "@heroui/react/button";
 import { Table } from "@/components/table-lazy";
 import { NoSsr } from "@/components/no-ssr";
@@ -146,7 +147,7 @@ export function MachineTable({
                     </div>
                   </Table.Cell>
                   <Table.Cell>
-                    <span className="whitespace-nowrap font-mono text-xs">{machine.region}</span>
+                    <span className="whitespace-nowrap font-mono text-xs">{regionLabel(machine.region)}</span>
                   </Table.Cell>
                   <Table.Cell>
                     <span
