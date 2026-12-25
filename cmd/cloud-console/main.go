@@ -92,6 +92,8 @@ func serve(cfg appconfig.Config) {
 	guardcore.Logger = guardlogging.NewLeveled(os.Stdout, guardRotate)
 	guardaliyun.LogWarning = guardcore.Logger.Warningf
 
+	migrateAliyunAccounts(conn, key, guardPaths)
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
