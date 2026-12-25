@@ -280,7 +280,7 @@ func admin(cfg appconfig.Config, args []string) {
 		if err != nil {
 			log.Fatalf("匯入失敗: %v", err)
 		}
-		fmt.Printf("已重新加密並更新：AWS %d 筆、OCI %d 筆、OIDC secret %d 筆\n", stats.AWS, stats.OCI, stats.SSO)
+		fmt.Printf("已重新加密並更新：AWS %d 筆、OCI %d 筆、OIDC secret %d 筆；匯入其他資料 %d 筆\n", stats.AWS, stats.OCI, stats.SSO, stats.Tables)
 	case "check-credentials":
 		awsAccounts, err := store.ListAWSAccounts(conn)
 		if err != nil {

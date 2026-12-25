@@ -50,7 +50,7 @@ type exportFile struct {
 }
 
 type importStats struct {
-	AWS, OCI, SSO int
+	AWS, OCI, SSO, Tables int
 }
 
 func importExportJSON(conn *sql.DB, key []byte, path string) (importStats, error) {
@@ -66,6 +66,10 @@ func importExportJSON(conn *sql.DB, key []byte, path string) (importStats, error
 	if doc.Format != "cloud-console-export-v1" {
 		return stats, fmt.Errorf("不支援的匯出格式: %q", doc.Format)
 	}
+	var generic struct {
+		Tables map[string][]map[string]any `json:"tables"`
+	}
+	_ = json.Unmarshal(raw, &generic)
 	tx, err := conn.Begin()
 	if err != nil {
 		return stats, err
@@ -154,7 +158,99 @@ func importExportJSON(conn *sql.DB, key []byte, path string) (importStats, error
 		stats.SSO++
 	}
 
+	if err := importGenericTables(tx, generic.Tables); err != nil {
+		return stats, err
+	}
+	stats.Tables = countGenericRows(generic.Tables)
 	return stats, tx.Commit()
+}
+
+var importTableOrder = []string{
+	"machines", "account_regions", "oci_account_regions", "oci_instance_cache",
+	"instance_aliases", "ssh_public_keys", "operation_log", "share_links",
+	"share_link_machines", "share_link_oci_targets", "share_link_daily_usage",
+	"ddns_domains", "ddns_bindings", "proxies", "captcha_providers", "app_settings",
+	"auth_audit_log",
+}
+
+func countGenericRows(tables map[string][]map[string]any) int {
+	total := 0
+	for _, table := range importTableOrder {
+		total += len(tables[table])
+	}
+	return total
+}
+
+func importGenericTables(tx *sql.Tx, tables map[string][]map[string]any) error {
+	for _, table := range importTableOrder {
+		rows := tables[table]
+		if len(rows) == 0 {
+			continue
+		}
+		columns, err := tableColumns(tx, table)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			names := []string{}
+			placeholders := []string{}
+			values := []any{}
+			for _, column := range columns {
+				value, ok := row[column]
+				if !ok {
+					continue
+				}
+				names = append(names, `"`+column+`"`)
+				placeholders = append(placeholders, "?")
+				values = append(values, normalizeJSONValue(value))
+			}
+			if len(names) == 0 {
+				continue
+			}
+			statement := fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (%s) VALUES (%s)`,
+				table, strings.Join(names, ", "), strings.Join(placeholders, ", "))
+			if _, err := tx.Exec(statement, values...); err != nil {
+				return fmt.Errorf("匯入 %s 失敗: %w", table, err)
+			}
+		}
+	}
+	return nil
+}
+
+func tableColumns(tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.Query(`PRAGMA table_info("` + table + `")`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := []string{}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notnull, &defaultValue, &pk); err != nil {
+			return nil, err
+		}
+		columns = append(columns, name)
+	}
+	return columns, rows.Err()
+}
+
+func normalizeJSONValue(value any) any {
+	switch typed := value.(type) {
+	case float64:
+		if typed == float64(int64(typed)) {
+			return int64(typed)
+		}
+		return typed
+	case bool:
+		if typed {
+			return 1
+		}
+		return 0
+	default:
+		return value
+	}
 }
 
 func lastN(value string, n int) string {

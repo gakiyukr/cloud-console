@@ -25,6 +25,11 @@ import WavelengthPage from './pages/Wavelength'
 import Ec2NewWavelengthPage from './pages/Ec2NewWavelength'
 import ExportPage from './pages/Export'
 import SetupPage from './pages/Setup'
+import Status401 from './pages/Status401'
+import Status403 from './pages/Status403'
+import Status404 from './pages/Status404'
+import Status500 from './pages/Status500'
+import Status503 from './pages/Status503'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
@@ -73,7 +78,12 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/ddns" element={<DDnsPage />} />
         </Route>
         <Route path="/setup" element={<SetupPage />} />
-        <Route path="*" element={<NotFound />} />
+        <Route path="/401" element={<Status401 />} />
+        <Route path="/403" element={<Status403 />} />
+        <Route path="/404" element={<Status404 />} />
+        <Route path="/500" element={<Status500 />} />
+        <Route path="/503" element={<Status503 />} />
+        <Route path="*" element={<Status404 />} />
       </Routes>
     </BrowserRouter>
   </StrictMode>,

@@ -197,9 +197,39 @@ func (p *Provider) DeployEC2(ctx context.Context, region, vpcID, osValue string,
 	}
 	if !result.Ready {
 		result.Warnings = append(result.Warnings, "狀態檢查尚未通過；執行個體可能仍在初始化。")
+	} else {
+		report("waiting_for_cloud_init", "等待 cloud-init 完成…")
+		if !waitForCloudInit(ctx, client, instanceID) {
+			result.Ready = false
+			result.WaitError = "cloud-init 未在期限內完成"
+			result.Warnings = append(result.Warnings, result.WaitError)
+		} else {
+			report("cloud_init_complete", "cloud-init 已完成")
+		}
 	}
 	report("completed", "部署完成")
 	return result, nil
+}
+
+func waitForCloudInit(ctx context.Context, client *ec2.Client, instanceID string) bool {
+	for attempt := 0; attempt < 20; attempt++ {
+		response, err := client.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{
+			InstanceId: aws.String(instanceID), Latest: aws.Bool(true),
+		})
+		if err == nil {
+			raw := ""
+			if response.Output != nil {
+				if decoded, err := base64.StdEncoding.DecodeString(*response.Output); err == nil {
+					raw = string(decoded)
+				}
+			}
+			if strings.Contains(raw, "WAVELENGTH_CLOUD_INIT_DONE") {
+				return true
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return false
 }
 
 func resolveDeployImage(ctx context.Context, client *ec2.Client, def OSDefinition) (ec2types.Image, string, error) {

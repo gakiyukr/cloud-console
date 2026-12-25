@@ -88,7 +88,7 @@ func (s *Server) handleSetupStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"redirectUrl": s.deps.Config.BaseURL + "/login",
+		"redirectUrl": s.deps.Config.BaseURL + "/api/auth/oidc/start?next=/",
 		"message":     "SSO 設定已儲存，請使用 SSO 登入以綁定 owner_sub。",
 	})
 }
