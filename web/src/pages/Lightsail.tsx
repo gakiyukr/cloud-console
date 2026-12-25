@@ -13,6 +13,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Modal } from "@heroui/react/modal";
 import { ConfirmDialog, MachineName } from "@/components/confirm-dialog";
+import { regionLabel } from "@/lib/regions";
 import { MachineTable, type MachineRow } from "@/components/machine-table";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { useMachines } from "@/lib/use-machines";
@@ -405,7 +406,7 @@ export default function LightsailOverviewPage() {
                     value={addForm.region}
                     placeholder={loadingRegions ? "載入地區中..." : "請選擇地區"}
                     disabled={loadingRegions || !addForm.awsAccountId}
-                    options={regions.map(region => ({ value: region, label: region }))}
+                    options={regions.map(region => ({ value: region, label: regionLabel(region) }))}
                     onChange={region => {
                       setAddForm(previous => ({ ...previous, region, instanceId: "" }));
                       if (addForm.awsAccountId) void loadInstances(addForm.awsAccountId, region);

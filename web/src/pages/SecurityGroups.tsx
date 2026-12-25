@@ -11,6 +11,7 @@ import { CustomSelect } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { KNOWN_PROTOCOLS, normalizeProtocol } from "@/lib/security-group-protocol.js";
+import { regionLabel } from "@/lib/regions";
 
 type Direction = "ingress" | "egress";
 type TargetType = "ipv4" | "ipv6" | "prefix-list" | "security-group";
@@ -528,7 +529,7 @@ export default function SecurityGroupsPage() {
   }
 
   const accountOptions = accounts.map(account => ({ value: account.id, label: `${account.name}${account.isDefault ? "（預設）" : ""}` }));
-  const regionOptions = regions.map(item => ({ value: item, label: item }));
+  const regionOptions = regions.map(item => ({ value: item, label: regionLabel(item) }));
   const vpcFilterOptions = [{ value: "", label: "所有 VPC" }, ...vpcs];
   const createVpcOptions = vpcs;
   const currentRuleGroup = groups.find(group => group.groupId === ruleDraft?.groupId) || null;
