@@ -60,7 +60,7 @@ func TestAliyunAccountAndGuardInstance(t *testing.T) {
 	}
 
 	resp = c.do("POST", "/api/guard/instances", map[string]any{
-		"aliyun_account_id": 1, "instance_id": "i-aliyun-test", "traffic_limit_gb": 100,
+		"aliyun_account_id": 1, "instance_id": "i-aliyun-test", "region": "cn-hongkong", "traffic_limit_gb": 100,
 	}, true)
 	if resp.StatusCode != 201 {
 		t.Fatalf("以帳號新增守護實例失敗: %d %v", resp.StatusCode, readBody(t, resp))

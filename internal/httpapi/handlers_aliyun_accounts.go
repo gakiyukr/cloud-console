@@ -14,7 +14,7 @@ import (
 func publicAliyunAccount(item store.AliyunAccount) map[string]any {
 	return map[string]any{
 		"id": item.ID, "name": item.Name, "accessKeyId": item.AccessKeyID,
-		"secretHint": item.SecretHint, "region": item.Region, "enabled": item.Enabled,
+		"secretHint": item.SecretHint, "enabled": item.Enabled,
 		"createdAt": item.CreatedAt, "updatedAt": item.UpdatedAt,
 	}
 }
@@ -55,9 +55,6 @@ func (s *Server) handleAliyunAccountCreate(w http.ResponseWriter, r *http.Reques
 	if ak == "" || sk == "" {
 		writeError(w, http.StatusBadRequest, "AccessKey ID 與 Secret 為必填。")
 		return
-	}
-	if region == "" {
-		region = "cn-hongkong"
 	}
 	ciphertext, iv, err := appcrypto.Encrypt(s.deps.Key, []byte(sk), appcrypto.AliyunAAD)
 	if err != nil {

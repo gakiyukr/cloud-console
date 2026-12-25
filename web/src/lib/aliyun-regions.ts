@@ -24,6 +24,8 @@ const ALIYUN_REGION_NAMES: Record<string, string> = {
   'me-east-1': '杜拜',
 }
 
+export const ALIYUN_REGION_OPTIONS = Object.entries(ALIYUN_REGION_NAMES).map(([value, name]) => ({ value, name }))
+
 export function aliyunRegionLabel(region: string): string {
   const name = ALIYUN_REGION_NAMES[region]
   return name ? `${region} ${name}` : region

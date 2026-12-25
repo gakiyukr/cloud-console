@@ -4,7 +4,7 @@ import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
-import { aliyunRegionLabel } from '@/lib/aliyun-regions'
+import { ALIYUN_REGION_OPTIONS, aliyunRegionLabel } from '@/lib/aliyun-regions'
 
 type GuardInstance = {
   index: number
@@ -124,7 +124,7 @@ const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent p
 
 export default function AliyunPage() {
   const [status, setStatus] = useState<GuardStatus | null>(null)
-  const [accounts, setAccounts] = useState<Array<{ id: number; name: string; region: string; enabled: boolean }>>([])
+  const [accounts, setAccounts] = useState<Array<{ id: number; name: string; enabled: boolean }>>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
@@ -141,7 +141,7 @@ export default function AliyunPage() {
   useEffect(() => {
     let cancelled = false
     apiFetch('/api/aliyun-accounts')
-      .then(response => response.ok ? readJson<{ accounts?: Array<{ id: number; name: string; region: string; enabled: boolean }> }>(response) : null)
+      .then(response => response.ok ? readJson<{ accounts?: Array<{ id: number; name: string; enabled: boolean }> }>(response) : null)
       .then(payload => { if (!cancelled && payload) setAccounts(payload.accounts ?? []) })
       .catch(() => undefined)
     load()
@@ -429,7 +429,13 @@ export default function AliyunPage() {
             <Field label="阿里雲帳號">
               <select className={inputClass} value={form.account_id} onChange={e => setForm({ ...form, account_id: e.target.value })}>
                 <option value="">請選擇帳號</option>
-                {accounts.map(account => <option key={account.id} value={account.id}>{account.name}（{account.region}）</option>)}
+                {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+              </select>
+            </Field>
+            <Field label="地區">
+              <select className={inputClass} value={form.region} onChange={e => setForm({ ...form, region: e.target.value })}>
+                {!ALIYUN_REGION_OPTIONS.some(option => option.value === form.region) && form.region ? <option value={form.region}>{form.region}</option> : null}
+                {ALIYUN_REGION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value} {option.name}</option>)}
               </select>
             </Field>
             <Field label="Instance ID"><input className={inputClass} value={form.instance_id} onChange={e => setForm({ ...form, instance_id: e.target.value })} /></Field>

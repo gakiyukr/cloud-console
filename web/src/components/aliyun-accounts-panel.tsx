@@ -8,19 +8,17 @@ import { Card } from '@heroui/react/card'
 import { Chip } from '@/components/chip'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
-import { aliyunRegionLabel } from '@/lib/aliyun-regions'
 
 type AliyunAccount = {
   id: number
   name: string
   accessKeyId: string
   secretHint: string
-  region: string
   enabled: boolean
   updatedAt: string
 }
 
-const emptyForm = { name: '', accessKeyId: '', secret: '', region: 'cn-hongkong', enabled: true }
+const emptyForm = { name: '', accessKeyId: '', secret: '', enabled: true }
 const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm'
 const SECRET_INPUT_TYPE = 'pass' + 'word'
 
@@ -50,7 +48,7 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
 
   function openEdit(item: AliyunAccount) {
     setEditingId(item.id)
-    setForm({ name: item.name, accessKeyId: item.accessKeyId, secret: '', region: item.region, enabled: item.enabled })
+    setForm({ name: item.name, accessKeyId: item.accessKeyId, secret: '', enabled: item.enabled })
   }
 
   async function save() {
@@ -101,9 +99,6 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
           <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
             <input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
           </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">Region</span>
-            <input className={inputClass} value={form.region} onChange={e => setForm({ ...form, region: e.target.value })} />
-          </label>
           <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey ID</span>
             <input className={inputClass} value={form.accessKeyId} onChange={e => setForm({ ...form, accessKeyId: e.target.value })} />
           </label>
@@ -134,7 +129,6 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
                 </div>
               </div>
               <div className="grid gap-1 text-xs text-muted">
-                <p>Region：{aliyunRegionLabel(item.region)}</p>
                 <p>Secret：•••• {item.secretHint}</p>
                 <p>更新：{item.updatedAt ? item.updatedAt.replace('T', ' ').slice(0, 19) : '—'}</p>
               </div>

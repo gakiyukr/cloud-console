@@ -527,9 +527,6 @@ func (s *Server) buildGuardUser(in guardInstanceInput, existing map[string]any) 
 		}
 		ak = account.AccessKeyID
 		sk = string(secret)
-		if region == "" {
-			region = account.Region
-		}
 		user["account_id"] = accountID
 	} else {
 		if ak == "" {
