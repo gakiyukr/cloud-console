@@ -454,7 +454,7 @@ export default function TenantPage() {
             <Table.Root>
               <Table.Content aria-label="IAM 使用者">
                 <Table.Header>
-                  <Table.Column>名稱</Table.Column>
+                  <Table.Column isRowHeader>名稱</Table.Column>
                   <Table.Column>Email</Table.Column>
                   <Table.Column>狀態</Table.Column>
                   <Table.Column>MFA</Table.Column>

@@ -739,7 +739,7 @@ export default function NetworkPage() {
                           <Table.Root>
                             <Table.Content aria-label="安全規則">
                               <Table.Header>
-                                <Table.Column>協議</Table.Column>
+                                <Table.Column isRowHeader>協議</Table.Column>
                                 <Table.Column>{ruleTab === "ingress" ? "來源" : "目標"}</Table.Column>
                                 <Table.Column>埠</Table.Column>
                                 <Table.Column>ICMP</Table.Column>
@@ -804,7 +804,7 @@ export default function NetworkPage() {
             <Table.Root>
               <Table.Content aria-label="子網清單">
                 <Table.Header>
-                  <Table.Column>名稱</Table.Column>
+                  <Table.Column isRowHeader>名稱</Table.Column>
                   <Table.Column>VCN</Table.Column>
                   <Table.Column>CIDR</Table.Column>
                   <Table.Column>可用域</Table.Column>
@@ -858,7 +858,7 @@ export default function NetworkPage() {
             <Table.Root>
               <Table.Content aria-label="VCN 清單">
                 <Table.Header>
-                  <Table.Column>名稱</Table.Column>
+                  <Table.Column isRowHeader>名稱</Table.Column>
                   <Table.Column>CIDR</Table.Column>
                   <Table.Column>狀態</Table.Column>
                   <Table.Column>子網數</Table.Column>

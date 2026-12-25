@@ -521,7 +521,7 @@ export default function ObservabilityPage() {
                   <Table.Root>
                     <Table.Content aria-label="流量時間序列">
                       <Table.Header>
-                        <Table.Column>時間</Table.Column>
+                        <Table.Column isRowHeader>時間</Table.Column>
                         <Table.Column>入站</Table.Column>
                         <Table.Column>出站</Table.Column>
                       </Table.Header>
@@ -598,7 +598,7 @@ export default function ObservabilityPage() {
                 <Table.Root>
                   <Table.Content aria-label="成本明細">
                     <Table.Header>
-                      <Table.Column>日期</Table.Column>
+                      <Table.Column isRowHeader>日期</Table.Column>
                       <Table.Column>服務</Table.Column>
                       <Table.Column>區間</Table.Column>
                       <Table.Column>描述</Table.Column>
@@ -687,7 +687,7 @@ export default function ObservabilityPage() {
                 <Table.Root>
                   <Table.Content aria-label="配額清單">
                     <Table.Header>
-                      <Table.Column>服務</Table.Column>
+                      <Table.Column isRowHeader>服務</Table.Column>
                       <Table.Column>名稱</Table.Column>
                       <Table.Column>描述</Table.Column>
                       <Table.Column>範圍</Table.Column>

@@ -35,6 +35,7 @@ import Status503 from './pages/Status503'
 import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
+import { ErrorBoundary } from './components/error-boundary'
 
 function NotFound() {
   return (
@@ -56,7 +57,8 @@ function LegacyRedirect({ to }: { to: string }) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider />
-    <BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Navigate to="/auth-error" replace />} />
         <Route path="/auth-error" element={<AuthErrorPage />} />
@@ -109,5 +111,6 @@ createRoot(document.getElementById('root')!).render(
         <Route path="*" element={<Status404 />} />
       </Routes>
     </BrowserRouter>
+    </ErrorBoundary>
   </StrictMode>,
 )
