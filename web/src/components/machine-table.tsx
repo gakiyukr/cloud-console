@@ -5,7 +5,7 @@
 // Wavelength 只存在於 EC2。電源操作、IPv6、防火牆、換 IP、終止的確認流程由
 // 頁面持有（各平台頁面需要自己的對話框文案），本元件只負責呈現與觸發回呼。
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Play, RefreshCw, RotateCw, Shield, Square, Trash2, Wifi, Globe, ListChecks } from "lucide-react";
 import { Chip } from "@/components/chip";
 import { regionLabel } from "@/lib/regions";
 import { Button } from "@heroui/react/button";
@@ -230,42 +230,94 @@ export function MachineTable({
             <Modal.Header>
               <Modal.Heading>{actionTarget?.name || actionTarget?.instanceId || "機器"} · 操作</Modal.Heading>
             </Modal.Header>
-            <Modal.Body>
+            <Modal.Body className="grid gap-4">
               {actionTarget ? (
-                <div className="grid gap-2">
-                  <Button
-                    variant="secondary"
-                    isDisabled={refreshing}
-                    onPress={() => { setActionTarget(null); window.setTimeout(onRefresh, 0); }}
-                  >
-                    重新整理狀態
-                  </Button>
-                  {actionTarget.state !== "running" ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span className="font-mono">{actionTarget.instanceId}</span>
+                    <span>·</span>
+                    <span>{regionLabel(actionTarget.region)}</span>
+                    <Chip variant={stateBadgeVariant(actionTarget.state)} size="sm">
+                      {stateLabel(actionTarget.state)}
+                    </Chip>
+                  </div>
+
+                  <div className="grid gap-1.5">
+                    <p className="text-xs font-medium text-muted">電源</p>
+                    {actionTarget.state !== "running" ? (
+                      <Button
+                        className="w-full justify-start"
+                        variant="primary"
+                        isDisabled={actionPendingId === actionTarget.id}
+                        onPress={() => runAction(actions.onStart)}
+                      >
+                        <Play aria-hidden size={16} className="mr-2" />
+                        啟動
+                      </Button>
+                    ) : (
+                      <>
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onReboot)}>
+                          <RotateCw aria-hidden size={16} className="mr-2" />
+                          重啟
+                        </Button>
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onStop)}>
+                          <Square aria-hidden size={16} className="mr-2" />
+                          關閉
+                        </Button>
+                      </>
+                    )}
+                  </div>
+
+                  {actionTarget.state === "running" && (showRebootIp || showIpv6 || showFirewall || showManageFirewall) ? (
+                    <div className="grid gap-1.5">
+                      <p className="text-xs font-medium text-muted">網路與防火牆</p>
+                      {showRebootIp ? (
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onRebootIp!)}>
+                          <Globe aria-hidden size={16} className="mr-2" />
+                          更換公網 IP
+                        </Button>
+                      ) : null}
+                      {showIpv6 && !actionTarget.isWavelength ? (
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onIpv6!)}>
+                          <Wifi aria-hidden size={16} className="mr-2" />
+                          開通 IPv6
+                        </Button>
+                      ) : null}
+                      {showFirewall ? (
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onOpenFirewall!)}>
+                          <Shield aria-hidden size={16} className="mr-2" />
+                          開放防火牆
+                        </Button>
+                      ) : null}
+                      {showManageFirewall ? (
+                        <Button className="w-full justify-start" variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onManageFirewall!)}>
+                          <ListChecks aria-hidden size={16} className="mr-2" />
+                          管理防火牆規則
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="grid gap-1.5 border-t border-divider pt-3">
                     <Button
+                      className="w-full justify-start"
                       variant="secondary"
-                      isDisabled={actionPendingId === actionTarget.id}
-                      onPress={() => runAction(actions.onStart)}
+                      isDisabled={refreshing}
+                      onPress={() => { setActionTarget(null); window.setTimeout(onRefresh, 0); }}
                     >
-                      啟動
+                      <RefreshCw aria-hidden size={16} className="mr-2" />
+                      重新整理狀態
                     </Button>
-                  ) : (
-                    <>
-                      <Button variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onReboot)}>重啟</Button>
-                      {showRebootIp ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onRebootIp!)}>更換 IP</Button> : null}
-                      {showIpv6 && !actionTarget.isWavelength ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onIpv6!)}>IPv6</Button> : null}
-                      {showFirewall ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onOpenFirewall!)}>開防火牆</Button> : null}
-                      {showManageFirewall ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onManageFirewall!)}>防火牆規則</Button> : null}
-                      <Button variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onStop)}>關閉</Button>
-                    </>
-                  )}
-                  <Button variant="danger" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onTerminate)}>
-                    終止
-                  </Button>
-                </div>
+                    <Button className="w-full justify-start" variant="danger" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onTerminate)}>
+                      <Trash2 aria-hidden size={16} className="mr-2" />
+                      終止執行個體
+                    </Button>
+                  </div>
+                </>
               ) : null}
             </Modal.Body>
             <Modal.Footer>
-              <Button variant="secondary" onPress={() => setActionTarget(null)}>關閉</Button>
+              <Button variant="secondary" className="w-full" onPress={() => setActionTarget(null)}>關閉</Button>
             </Modal.Footer>
           </Modal.Dialog>
         </Modal.Container>
