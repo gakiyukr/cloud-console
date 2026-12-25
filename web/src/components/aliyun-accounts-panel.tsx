@@ -7,6 +7,7 @@ import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { Modal } from '@heroui/react/modal'
 import { Chip } from '@/components/chip'
+import { useConfirm } from '@/components/confirm-provider'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
 
@@ -24,6 +25,7 @@ const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent p
 const SECRET_INPUT_TYPE = 'pass' + 'word'
 
 export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count: number) => void }) {
+  const confirm = useConfirm()
   const [accounts, setAccounts] = useState<AliyunAccount[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -74,7 +76,12 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
   }
 
   async function remove(item: AliyunAccount) {
-    if (!window.confirm(`確定刪除阿里雲帳號「${item.name}」？`)) return
+    if (!(await confirm({
+      title: '刪除阿里雲帳號',
+      message: `確定刪除阿里雲帳號「${item.name}」？`,
+      confirmLabel: '刪除',
+      danger: true,
+    }))) return
     try {
       const response = await apiFetch(`/api/aliyun-accounts/${item.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response))

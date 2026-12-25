@@ -9,6 +9,7 @@ import { toast } from "@heroui/react/toast";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Chip } from "@/components/chip";
+import { useConfirm } from "@/components/confirm-provider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -49,6 +50,7 @@ const EMPTY_SETTINGS: OidcSettings = {
 };
 
 export function AccountSecurityPanel() {
+  const confirm = useConfirm();
   const [settings, setSettings] = useState<OidcSettings>(EMPTY_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -171,7 +173,7 @@ export function AccountSecurityPanel() {
 
   async function resetOwnerSub() {
     if (resettingSub) return;
-    if (!window.confirm("確定清除 owner_sub 鎖定？下次 SSO 登入會重新綁定目前登入的帳號。")) {
+    if (!(await confirm("確定清除 owner_sub 鎖定？下次 SSO 登入會重新綁定目前登入的帳號。"))) {
       return;
     }
     setResettingSub(true);

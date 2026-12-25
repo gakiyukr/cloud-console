@@ -8,6 +8,7 @@ import { Loader2, PlugZap, ShieldCheck } from "lucide-react";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
+import { toastDanger } from "@/lib/api-client";
 
 interface SetupForm {
   email: string
@@ -139,7 +140,7 @@ function SetupContent() {
       }
       window.location.href = body.redirectUrl ?? "/";
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "無法啟動 SSO 驗證");
+      toastDanger(error instanceof Error ? error.message : "無法啟動 SSO 驗證");
       setStarting(false);
     }
   }

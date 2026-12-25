@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Cloud, Loader2, RefreshCw, Trash2 } from 'lucide-react'
+import { Cloud, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
+import { Input } from '@heroui/react/input'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { useConfirm } from '@/components/confirm-provider'
+import { FormModal } from '@/components/form-modal'
+import { CustomSelect } from '@/components/ui/select'
 
 type Domain = { id: number; zoneName: string; zoneId: string; tokenHint: string }
 type Binding = {
@@ -13,12 +17,15 @@ type Binding = {
 type Machine = { id: number; name: string; instanceId: string; platform: string; isWavelength: boolean }
 
 export default function DDnsPage() {
+  const confirm = useConfirm()
   const [domains, setDomains] = useState<Domain[]>([])
   const [bindings, setBindings] = useState<Binding[]>([])
   const [machines, setMachines] = useState<Machine[]>([])
   const [loading, setLoading] = useState(false)
   const [domainForm, setDomainForm] = useState({ zoneName: '', token: '' })
+  const [domainOpen, setDomainOpen] = useState(false)
   const [bindingForm, setBindingForm] = useState({ domainId: '', machineId: '', prefix: '' })
+  const [bindingOpen, setBindingOpen] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
@@ -55,6 +62,7 @@ export default function DDnsPage() {
       if (!response.ok) throw new Error(await readError(response))
       toast.success('DDNS 域名已新增')
       setDomainForm({ zoneName: '', token: '' })
+      setDomainOpen(false)
       await load()
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : '新增域名失敗')
@@ -74,7 +82,12 @@ export default function DDnsPage() {
   }
 
   async function removeDomain(domain: Domain) {
-    if (!window.confirm(`確定移除域名 ${domain.zoneName}？其前綴綁定會一併移除（Cloudflare 記錄保留）。`)) return
+    if (!(await confirm({
+      title: '移除 DDNS 域名',
+      message: `確定移除域名 ${domain.zoneName}？其前綴綁定會一併移除（Cloudflare 記錄保留）。`,
+      confirmLabel: '移除',
+      danger: true,
+    }))) return
     try {
       const response = await apiFetch(`/api/ddns/domains/${domain.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response))
@@ -97,6 +110,7 @@ export default function DDnsPage() {
       toast.success(payload.message || '綁定已建立')
       if (payload.ddnsWarning) toastDanger(payload.ddnsWarning)
       setBindingForm({ domainId: '', machineId: '', prefix: '' })
+      setBindingOpen(false)
       await load()
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : '建立綁定失敗')
@@ -116,7 +130,12 @@ export default function DDnsPage() {
   }
 
   async function removeBinding(binding: Binding) {
-    if (!window.confirm(`確定移除 ${binding.fqdn} 的綁定？（Cloudflare 記錄保留）`)) return
+    if (!(await confirm({
+      title: '移除 DDNS 綁定',
+      message: `確定移除 ${binding.fqdn} 的綁定？（Cloudflare 記錄保留）`,
+      confirmLabel: '移除',
+      danger: true,
+    }))) return
     try {
       const response = await apiFetch(`/api/ddns/bindings/${binding.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response))
@@ -134,23 +153,15 @@ export default function DDnsPage() {
           <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> DDNS</h1>
           <p className="mt-1 text-sm text-default-500">Cloudflare 多域名與「前綴 → EC2 機器」綁定；換 IP 後自動同步 A 記錄。</p>
         </div>
-        <Button size="sm" isDisabled={loading} onPress={load}>
-          {loading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 重新整理
-        </Button>
-      </div>
-
-      <Card><Card.Content className="grid gap-3 p-4">
-        <h2 className="text-base font-semibold">新增域名</h2>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">Zone 名稱</span>
-            <input placeholder="example.com" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={domainForm.zoneName} onChange={e => setDomainForm({ ...domainForm, zoneName: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm sm:col-span-2"><span className="text-default-600">Cloudflare API Token（Zone.DNS Edit）</span>
-            <input type="password" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={domainForm.token} onChange={e => setDomainForm({ ...domainForm, token: e.target.value })} />
-          </label>
+        <div className="flex gap-2">
+          <Button size="sm" onPress={() => { setDomainForm({ zoneName: '', token: '' }); setDomainOpen(true) }}>
+            <Cloud size={16} /> 新增域名
+          </Button>
+          <Button size="sm" variant="secondary" isDisabled={loading} onPress={load}>
+            {loading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />} 重新整理
+          </Button>
         </div>
-        <div><Button size="sm" isDisabled={saving || !domainForm.zoneName || !domainForm.token} onPress={addDomain}>新增域名</Button></div>
-      </Card.Content></Card>
+      </div>
 
       <Card><Card.Content className="p-4">
         <h2 className="mb-3 text-base font-semibold">域名（{domains.length}）</h2>
@@ -176,30 +187,13 @@ export default function DDnsPage() {
         ) : <p className="text-sm text-default-500">尚未新增域名。</p>}
       </Card.Content></Card>
 
-      <Card><Card.Content className="grid gap-3 p-4">
-        <h2 className="text-base font-semibold">新增前綴綁定</h2>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">域名</span>
-            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={bindingForm.domainId} onChange={e => setBindingForm({ ...bindingForm, domainId: e.target.value })}>
-              <option value="">請選擇</option>
-              {domains.map(domain => <option key={domain.id} value={domain.id}>{domain.zoneName}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">EC2 機器</span>
-            <select className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={bindingForm.machineId} onChange={e => setBindingForm({ ...bindingForm, machineId: e.target.value })}>
-              <option value="">請選擇</option>
-              {machines.map(machine => <option key={machine.id} value={machine.id}>{machine.name}（{machine.instanceId}）</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">前綴</span>
-            <input placeholder="web" className="rounded-lg border border-default-200 bg-transparent px-3 py-2" value={bindingForm.prefix} onChange={e => setBindingForm({ ...bindingForm, prefix: e.target.value })} />
-          </label>
-        </div>
-        <div><Button size="sm" isDisabled={saving || !bindingForm.domainId || !bindingForm.machineId || !bindingForm.prefix} onPress={addBinding}>建立並同步</Button></div>
-      </Card.Content></Card>
-
       <Card><Card.Content className="p-4">
-        <h2 className="mb-3 text-base font-semibold">綁定（{bindings.length}）</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">綁定（{bindings.length}）</h2>
+          <Button size="sm" onPress={() => { setBindingForm({ domainId: '', machineId: '', prefix: '' }); setBindingOpen(true) }}>
+            <Plus size={16} /> 新增綁定
+          </Button>
+        </div>
         {bindings.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-sm">
@@ -221,6 +215,73 @@ export default function DDnsPage() {
           </div>
         ) : <p className="text-sm text-default-500">尚未建立綁定。</p>}
       </Card.Content></Card>
+
+      <FormModal
+        open={domainOpen}
+        onOpenChange={setDomainOpen}
+        title="新增 DDNS 域名"
+        footer={(
+          <>
+            <Button variant="secondary" onPress={() => setDomainOpen(false)}>取消</Button>
+            <Button isDisabled={saving || !domainForm.zoneName || !domainForm.token} onPress={addDomain}>
+              {saving ? <Loader2 className="animate-spin" size={16} /> : null} 新增域名
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <label className="text-sm font-medium">Zone 名稱</label>
+            <Input placeholder="example.com" value={domainForm.zoneName} onChange={e => setDomainForm({ ...domainForm, zoneName: e.target.value })} />
+          </div>
+          <div className="grid gap-2">
+            <label className="text-sm font-medium">Cloudflare API Token（Zone.DNS Edit）</label>
+            <Input type="password" value={domainForm.token} onChange={e => setDomainForm({ ...domainForm, token: e.target.value })} />
+          </div>
+        </div>
+      </FormModal>
+
+      <FormModal
+        open={bindingOpen}
+        onOpenChange={setBindingOpen}
+        title="新增前綴綁定"
+        footer={(
+          <>
+            <Button variant="secondary" onPress={() => setBindingOpen(false)}>取消</Button>
+            <Button
+              isDisabled={saving || !bindingForm.domainId || !bindingForm.machineId || !bindingForm.prefix}
+              onPress={addBinding}
+            >
+              {saving ? <Loader2 className="animate-spin" size={16} /> : null} 建立並同步
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <label className="text-sm font-medium">域名</label>
+            <CustomSelect
+              value={bindingForm.domainId}
+              onChange={value => setBindingForm({ ...bindingForm, domainId: value })}
+              placeholder="選擇域名"
+              options={domains.map(domain => ({ value: String(domain.id), label: domain.zoneName }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <label className="text-sm font-medium">EC2 機器</label>
+            <CustomSelect
+              value={bindingForm.machineId}
+              onChange={value => setBindingForm({ ...bindingForm, machineId: value })}
+              placeholder="選擇機器"
+              options={machines.map(machine => ({ value: String(machine.id), label: `${machine.name}（${machine.instanceId}）` }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <label className="text-sm font-medium">前綴</label>
+            <Input placeholder="web" value={bindingForm.prefix} onChange={e => setBindingForm({ ...bindingForm, prefix: e.target.value })} />
+          </div>
+        </div>
+      </FormModal>
     </div>
   )
 }

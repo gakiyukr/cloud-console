@@ -36,6 +36,7 @@ import AccountsPage from './pages/Accounts'
 import LogsPage from './pages/Logs'
 import './styles.css'
 import { ErrorBoundary } from './components/error-boundary'
+import { ConfirmProvider } from './components/confirm-provider'
 
 function NotFound() {
   return (
@@ -58,6 +59,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider />
     <ErrorBoundary>
+      <ConfirmProvider>
       <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Navigate to="/auth-error" replace />} />
@@ -111,6 +113,7 @@ createRoot(document.getElementById('root')!).render(
         <Route path="*" element={<Status404 />} />
       </Routes>
     </BrowserRouter>
+      </ConfirmProvider>
     </ErrorBoundary>
   </StrictMode>,
 )

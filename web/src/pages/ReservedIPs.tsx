@@ -15,6 +15,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { useConfirm } from "@/components/confirm-provider";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
@@ -60,6 +61,7 @@ interface ReservedIpRow {
 }
 
 export default function ReservedIpsPage() {
+  const confirm = useConfirm();
   const [accounts, setAccounts] = useState<OciAccountOption[]>([]);
   const [accountId, setAccountId] = useState<string>("");
   const [subscribedRegions, setSubscribedRegions] = useState<SubscribedRegionOption[]>([]);
@@ -312,6 +314,12 @@ export default function ReservedIpsPage() {
 
   // 解綁保留 IP
   async function handleDetach(row: ReservedIpRow) {
+    if (!(await confirm({
+      title: "解綁保留 IP",
+      message: `確定解綁保留 IP ${row.ipAddress || row.id}？執行個體會改回臨時公網 IP。`,
+      confirmLabel: "解綁",
+      danger: true,
+    }))) return;
     try {
       const response = await apiFetch(`/api/reserved-ips/${encodeURIComponent(row.id)}`, {
         method: "PUT",

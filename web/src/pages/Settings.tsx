@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Activity, Cloud, KeyRound, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "@heroui/react/toast";
 import { Chip } from "@/components/chip";
+import { useConfirm } from "@/components/confirm-provider";
+import { FormModal } from "@/components/form-modal";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
@@ -32,10 +34,12 @@ function formatCreatedAt(value: string) {
 
 
 export default function SettingsPage() {
+  const confirm = useConfirm();
   const [keys, setKeys] = useState<SshPublicKeyOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [keyForm, setKeyForm] = useState({ label: "", publicKey: "" });
+  const [keyOpen, setKeyOpen] = useState(false);
 
   // ── DDNS（Cloudflare）：多域名＋前綴綁定 ─────────────────
   interface DdnsDomain {
@@ -69,8 +73,10 @@ export default function SettingsPage() {
   const [ddnsLoading, setDdnsLoading] = useState(true);
   const [ddnsDomainForm, setDdnsDomainForm] = useState({ token: "", zoneName: "" });
   const [ddnsDomainSaving, setDdnsDomainSaving] = useState(false);
+  const [ddnsDomainOpen, setDdnsDomainOpen] = useState(false);
   const [ddnsBindingForm, setDdnsBindingForm] = useState({ domainId: "", prefix: "", machineId: "" });
   const [ddnsBindingSaving, setDdnsBindingSaving] = useState(false);
+  const [ddnsBindingOpen, setDdnsBindingOpen] = useState(false);
   const [ddnsRemovingId, setDdnsRemovingId] = useState<string | null>(null);
 
   // ── 人機驗證（多渠道備援：Cap、Turnstile、hCaptcha） ────
@@ -195,7 +201,12 @@ export default function SettingsPage() {
   }
 
   async function removeProviderConfig(providerId: string) {
-    if (!window.confirm(`確定移除 ${providerId} 設定？`)) return;
+    if (!(await confirm({
+      title: "移除驗證碼設定",
+      message: `確定移除 ${providerId} 設定？`,
+      confirmLabel: "移除",
+      danger: true,
+    }))) return;
     setSavingProvider(providerId);
     try {
       const response = await apiFetch(`/api/captcha-settings?provider=${encodeURIComponent(providerId)}`, {
@@ -268,6 +279,7 @@ export default function SettingsPage() {
       if (!response.ok) throw new Error(await readError(response));
       toast.success(payload.message || "域名已新增");
       setDdnsDomainForm({ token: "", zoneName: "" });
+      setDdnsDomainOpen(false);
       await loadDdns();
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : "新增域名失敗");
@@ -277,7 +289,12 @@ export default function SettingsPage() {
   }
 
   async function removeDdnsDomain(domain: DdnsDomain) {
-    if (!window.confirm(`確定移除域名「${domain.zoneName}」？其前綴綁定會一併清除（Cloudflare 記錄保留）。`)) return;
+    if (!(await confirm({
+      title: "移除 DDNS 域名",
+      message: `確定移除域名「${domain.zoneName}」？其前綴綁定會一併清除（Cloudflare 記錄保留）。`,
+      confirmLabel: "移除",
+      danger: true,
+    }))) return;
     setDdnsRemovingId(`domain-${domain.id}`);
     try {
       const response = await apiFetch(`/api/ddns/domains/${domain.id}`, { method: "DELETE" });
@@ -307,6 +324,7 @@ export default function SettingsPage() {
       if (!response.ok) throw new Error(await readError(response));
       toast.success(payload.message || "前綴已綁定");
       setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" });
+      setDdnsBindingOpen(false);
       await loadDdns();
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : "綁定前綴失敗");
@@ -316,7 +334,12 @@ export default function SettingsPage() {
   }
 
   async function removeDdnsBinding(binding: DdnsBinding) {
-    if (!window.confirm(`確定移除綁定「${binding.fqdn}」？Cloudflare 記錄會保留。`)) return;
+    if (!(await confirm({
+      title: "移除 DDNS 綁定",
+      message: `確定移除綁定「${binding.fqdn}」？Cloudflare 記錄會保留。`,
+      confirmLabel: "移除",
+      danger: true,
+    }))) return;
     setDdnsRemovingId(`binding-${binding.id}`);
     try {
       const response = await apiFetch(`/api/ddns/bindings/${binding.id}`, { method: "DELETE" });
@@ -457,7 +480,12 @@ export default function SettingsPage() {
   }
 
   async function deleteProxy(item: ProxyItem) {
-    if (!window.confirm(`確定刪除代理「${item.name}」？綁定此代理的帳號會改回直連。`)) return;
+    if (!(await confirm({
+      title: "刪除代理",
+      message: `確定刪除代理「${item.name}」？綁定此代理的帳號會改回直連。`,
+      confirmLabel: "刪除",
+      danger: true,
+    }))) return;
     setProxyDeleting(item.id);
     try {
       const response = await apiFetch(`/api/proxies/${item.id}`, { method: "DELETE" });
@@ -500,6 +528,7 @@ export default function SettingsPage() {
       }
       toast.success("SSH 公鑰已新增");
       setKeyForm({ label: "", publicKey: "" });
+      setKeyOpen(false);
       await loadData();
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : "新增 SSH 公鑰失敗");
@@ -510,7 +539,12 @@ export default function SettingsPage() {
 
   async function removeKey(key: SshPublicKeyOption) {
     // 刪除是不可逆操作，需先取得使用者明確確認。
-    if (!window.confirm(`確定刪除公鑰「${key.label}」？已部署的執行個體不受影響。`)) {
+    if (!(await confirm({
+      title: "刪除 SSH 公鑰",
+      message: `確定刪除公鑰「${key.label}」？已部署的執行個體不受影響。`,
+      confirmLabel: "刪除",
+      danger: true,
+    }))) {
       return;
     }
     try {
@@ -535,47 +569,16 @@ export default function SettingsPage() {
       <AccountSecurityPanel />
 
       <section className="space-y-4">
-        <div className="flex items-center gap-2">
-          <KeyRound aria-hidden size={20} />
-          <h3 className="text-lg font-semibold">機器登入公鑰</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound aria-hidden size={20} />
+            <h3 className="text-lg font-semibold">機器登入公鑰</h3>
+          </div>
+          <Button size="sm" onPress={() => { setKeyForm({ label: "", publicKey: "" }); setKeyOpen(true); }}>
+            <Plus aria-hidden size={16} />
+            新增公鑰
+          </Button>
         </div>
-
-        <Card>
-          <Card.Content className="grid gap-4 p-6">
-            <div>
-              <h4 className="text-base font-semibold">新增公鑰</h4>
-              <p className="text-sm text-muted">
-                金鑰儲存於 D1 並可在部署時重複選用；部署後以 root 登入且停用密碼認證。
-              </p>
-            </div>
-            <div className="grid gap-2">
-              <label htmlFor="ssh-key-label" className="text-sm font-medium">名稱</label>
-              <Input
-                id="ssh-key-label"
-                placeholder="例如： MacBook Pro"
-                value={keyForm.label}
-                onChange={event => setKeyForm(previous => ({ ...previous, label: event.target.value }))}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="ssh-key-value" className="text-sm font-medium">公鑰內容</Label>
-              <Textarea
-                id="ssh-key-value"
-                className="min-h-28 font-mono text-xs"
-                placeholder="ssh-ed25519 AAAA... user@host"
-                value={keyForm.publicKey}
-                onChange={event => setKeyForm(previous => ({ ...previous, publicKey: event.target.value }))}
-              />
-              <p className="text-xs text-muted">支援 ssh-ed25519、ssh-rsa、ECDSA 與 FIDO2 金鑰，最多 10 行。</p>
-            </div>
-            <div className="flex justify-end border-t pt-4">
-              <Button isDisabled={saving || !keyForm.label || !keyForm.publicKey} onPress={addKey}>
-                {saving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
-                新增
-              </Button>
-            </div>
-          </Card.Content>
-        </Card>
 
         {loading ? (
           <div className="flex py-8 text-sm text-muted">
@@ -621,6 +624,10 @@ export default function SettingsPage() {
               {ddnsDomains.length} 個域名
             </Chip>
           </div>
+          <Button size="sm" onPress={() => { setDdnsDomainForm({ token: "", zoneName: "" }); setDdnsDomainOpen(true); }}>
+            <Plus aria-hidden size={16} />
+            新增域名
+          </Button>
         </div>
 
         <Card>
@@ -630,41 +637,6 @@ export default function SettingsPage() {
               每次換 IP／開關機會自動更新對應的 DNS A 記錄（DNS-only、TTL 60）。
               一台機器可綁多個前綴；同一域名下相同前綴只能指向一台機器。
             </p>
-
-            {/* 新增域名 */}
-            <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4">
-              <h4 className="text-base font-semibold">新增域名</h4>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="grid gap-2">
-                  <Label htmlFor="ddns-zone" className="text-sm font-medium">Zone 名稱</Label>
-                  <Input
-                    id="ddns-zone"
-                    placeholder="例如： example.com"
-                    value={ddnsDomainForm.zoneName}
-                    onChange={event => setDdnsDomainForm(previous => ({ ...previous, zoneName: event.target.value }))}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="ddns-token" className="text-sm font-medium">API Token</Label>
-                  <Input
-                    id="ddns-token"
-                    type="password"
-                    placeholder="Cloudflare API Token（Zone.DNS Edit）"
-                    value={ddnsDomainForm.token}
-                    onChange={event => setDdnsDomainForm(previous => ({ ...previous, token: event.target.value }))}
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  isDisabled={ddnsDomainSaving || !ddnsDomainForm.token || !ddnsDomainForm.zoneName}
-                  onPress={addDdnsDomain}
-                >
-                  {ddnsDomainSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
-                  驗證並新增
-                </Button>
-              </div>
-            </div>
 
             {/* 域名清單 */}
             {ddnsLoading ? (
@@ -708,68 +680,16 @@ export default function SettingsPage() {
 
         <Card>
           <Card.Content className="grid gap-4 p-6">
-            <h4 className="text-base font-semibold">前綴綁定</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-base font-semibold">前綴綁定</h4>
+              <Button size="sm" onPress={() => { setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" }); setDdnsBindingOpen(true); }}>
+                <Plus aria-hidden size={16} />
+                新增綁定
+              </Button>
+            </div>
             <p className="text-sm text-muted">
               完整主機名 = 前綴 + 所選域名。綁定後會立即同步一次 DNS。
             </p>
-            <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4 md:grid-cols-3">
-              <div className="grid gap-2">
-                <Label className="text-sm font-medium">域名</Label>
-                <CustomSelect
-                  value={ddnsBindingForm.domainId}
-                  onChange={value => setDdnsBindingForm(previous => ({ ...previous, domainId: value }))}
-                  placeholder="選擇域名"
-                  options={ddnsDomains.map(domain => ({
-                    value: String(domain.id),
-                    label: domain.zoneName,
-                  }))}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ddns-prefix" className="text-sm font-medium">前綴</Label>
-                <Input
-                  id="ddns-prefix"
-                  placeholder="例如： mybox 或 api.prod"
-                  value={ddnsBindingForm.prefix}
-                  onChange={event => setDdnsBindingForm(previous => ({ ...previous, prefix: event.target.value }))}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label className="text-sm font-medium">機器（EC2）</Label>
-                <CustomSelect
-                  value={ddnsBindingForm.machineId}
-                  onChange={value => setDdnsBindingForm(previous => ({ ...previous, machineId: value }))}
-                  placeholder="選擇機器"
-                  options={ddnsMachines.map(machine => ({
-                    value: String(machine.id),
-                    label: `${machine.name || machine.instanceId}（${machine.instanceId}）`,
-                  }))}
-                />
-              </div>
-            </div>
-            {ddnsBindingForm.domainId && ddnsBindingForm.prefix.trim() ? (
-              <p className="text-xs text-muted">
-                將建立：
-                <span className="font-mono">
-                  {ddnsBindingForm.prefix.trim().toLowerCase()}.
-                  {ddnsDomains.find(d => String(d.id) === ddnsBindingForm.domainId)?.zoneName || "…"}
-                </span>
-              </p>
-            ) : null}
-            <div className="flex justify-end">
-              <Button
-                isDisabled={
-                  ddnsBindingSaving ||
-                  !ddnsBindingForm.domainId ||
-                  !ddnsBindingForm.prefix.trim() ||
-                  !ddnsBindingForm.machineId
-                }
-                onPress={addDdnsBinding}
-              >
-                {ddnsBindingSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
-                綁定並同步
-              </Button>
-            </div>
 
             {ddnsBindings.length === 0 ? (
               <div className="border-y py-8 text-center text-sm text-muted">尚未建立任何前綴綁定</div>
@@ -1027,14 +947,26 @@ export default function SettingsPage() {
               呼叫（EC2／Lightsail／OCI／DDNS）將改由代理出口連線。未綁定的帳號維持直連。
             </p>
 
-            {proxyFormOpen ? (
-              <div className="grid gap-4 rounded-lg border border-divider bg-surface-subtle p-4">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-base font-semibold">
-                    {editingProxyId ? "編輯代理" : "新增代理"}
-                  </h4>
-                  <Button variant="ghost" size="sm" onPress={() => setProxyFormOpen(false)}>取消</Button>
-                </div>
+            <FormModal
+              open={proxyFormOpen}
+              onOpenChange={setProxyFormOpen}
+              title={editingProxyId ? "編輯代理" : "新增代理"}
+              size="lg"
+              footer={(
+                <>
+                  <Button variant="secondary" onPress={() => setProxyFormOpen(false)}>取消</Button>
+                  <Button variant="secondary" isDisabled={proxyTesting || !proxyForm.host} onPress={testProxy}>
+                    {proxyTesting ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Activity aria-hidden size={16} className="mr-2" />}
+                    測試連線
+                  </Button>
+                  <Button isDisabled={proxySaving || !proxyForm.host || !proxyForm.name} onPress={saveProxy}>
+                    {proxySaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : null}
+                    {editingProxyId ? "儲存變更" : "新增代理"}
+                  </Button>
+                </>
+              )}
+            >
+              <div className="grid gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="proxy-name" className="text-sm font-medium">代理名稱</Label>
                   <Input
@@ -1121,22 +1053,8 @@ export default function SettingsPage() {
                   </div>
                 ) : null}
 
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="secondary"
-                    isDisabled={proxyTesting || !proxyForm.host}
-                    onPress={testProxy}
-                  >
-                    {proxyTesting ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Activity aria-hidden size={16} className="mr-2" />}
-                    測試連線
-                  </Button>
-                  <Button isDisabled={proxySaving || !proxyForm.host || !proxyForm.name} onPress={saveProxy}>
-                    {proxySaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : null}
-                    {editingProxyId ? "儲存變更" : "新增代理"}
-                  </Button>
-                </div>
               </div>
-            ) : null}
+            </FormModal>
 
             {proxyLoading ? (
               <div className="flex py-8 text-sm text-muted">
@@ -1218,6 +1136,155 @@ export default function SettingsPage() {
           </Card.Content>
         </Card>
       </section>
+
+      <FormModal
+        open={keyOpen}
+        onOpenChange={setKeyOpen}
+        title="新增 SSH 公鑰"
+        footer={(
+          <>
+            <Button variant="secondary" onPress={() => setKeyOpen(false)}>取消</Button>
+            <Button isDisabled={saving || !keyForm.label || !keyForm.publicKey} onPress={addKey}>
+              {saving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+              新增公鑰
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          <p className="text-sm text-muted">
+            金鑰儲存於 D1 並可在部署時重複選用；部署後以 root 登入且停用密碼認證。
+          </p>
+          <div className="grid gap-2">
+            <label htmlFor="ssh-key-label" className="text-sm font-medium">名稱</label>
+            <Input
+              id="ssh-key-label"
+              placeholder="例如： MacBook Pro"
+              value={keyForm.label}
+              onChange={event => setKeyForm(previous => ({ ...previous, label: event.target.value }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="ssh-key-value" className="text-sm font-medium">公鑰內容</Label>
+            <Textarea
+              id="ssh-key-value"
+              className="min-h-28 font-mono text-xs"
+              placeholder="ssh-ed25519 AAAA... user@host"
+              value={keyForm.publicKey}
+              onChange={event => setKeyForm(previous => ({ ...previous, publicKey: event.target.value }))}
+            />
+            <p className="text-xs text-muted">支援 ssh-ed25519、ssh-rsa、ECDSA 與 FIDO2 金鑰，最多 10 行。</p>
+          </div>
+        </div>
+      </FormModal>
+
+      <FormModal
+        open={ddnsDomainOpen}
+        onOpenChange={setDdnsDomainOpen}
+        title="新增 DDNS 域名"
+        footer={(
+          <>
+            <Button variant="secondary" onPress={() => setDdnsDomainOpen(false)}>取消</Button>
+            <Button
+              isDisabled={ddnsDomainSaving || !ddnsDomainForm.token || !ddnsDomainForm.zoneName}
+              onPress={addDdnsDomain}
+            >
+              {ddnsDomainSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+              驗證並新增
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="ddns-zone" className="text-sm font-medium">Zone 名稱</Label>
+            <Input
+              id="ddns-zone"
+              placeholder="例如： example.com"
+              value={ddnsDomainForm.zoneName}
+              onChange={event => setDdnsDomainForm(previous => ({ ...previous, zoneName: event.target.value }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="ddns-token" className="text-sm font-medium">API Token</Label>
+            <Input
+              id="ddns-token"
+              type="password"
+              placeholder="Cloudflare API Token（Zone.DNS Edit）"
+              value={ddnsDomainForm.token}
+              onChange={event => setDdnsDomainForm(previous => ({ ...previous, token: event.target.value }))}
+            />
+          </div>
+        </div>
+      </FormModal>
+
+      <FormModal
+        open={ddnsBindingOpen}
+        onOpenChange={setDdnsBindingOpen}
+        title="新增前綴綁定"
+        footer={(
+          <>
+            <Button variant="secondary" onPress={() => setDdnsBindingOpen(false)}>取消</Button>
+            <Button
+              isDisabled={
+                ddnsBindingSaving ||
+                !ddnsBindingForm.domainId ||
+                !ddnsBindingForm.prefix.trim() ||
+                !ddnsBindingForm.machineId
+              }
+              onPress={addDdnsBinding}
+            >
+              {ddnsBindingSaving ? <Loader2 aria-hidden size={16} className="mr-2 animate-spin" /> : <Plus aria-hidden size={16} className="mr-2" />}
+              綁定並同步
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label className="text-sm font-medium">域名</Label>
+            <CustomSelect
+              value={ddnsBindingForm.domainId}
+              onChange={value => setDdnsBindingForm(previous => ({ ...previous, domainId: value }))}
+              placeholder="選擇域名"
+              options={ddnsDomains.map(domain => ({
+                value: String(domain.id),
+                label: domain.zoneName,
+              }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="ddns-prefix" className="text-sm font-medium">前綴</Label>
+            <Input
+              id="ddns-prefix"
+              placeholder="例如： mybox 或 api.prod"
+              value={ddnsBindingForm.prefix}
+              onChange={event => setDdnsBindingForm(previous => ({ ...previous, prefix: event.target.value }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label className="text-sm font-medium">機器（EC2）</Label>
+            <CustomSelect
+              value={ddnsBindingForm.machineId}
+              onChange={value => setDdnsBindingForm(previous => ({ ...previous, machineId: value }))}
+              placeholder="選擇機器"
+              options={ddnsMachines.map(machine => ({
+                value: String(machine.id),
+                label: `${machine.name || machine.instanceId}（${machine.instanceId}）`,
+              }))}
+            />
+          </div>
+          {ddnsBindingForm.domainId && ddnsBindingForm.prefix.trim() ? (
+            <p className="text-xs text-muted">
+              將建立：
+              <span className="font-mono">
+                {ddnsBindingForm.prefix.trim().toLowerCase()}.
+                {ddnsDomains.find(d => String(d.id) === ddnsBindingForm.domainId)?.zoneName || "…"}
+              </span>
+            </p>
+          ) : null}
+        </div>
+      </FormModal>
     </div>
   );
 }

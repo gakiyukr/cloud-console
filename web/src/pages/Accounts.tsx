@@ -7,6 +7,7 @@ import { CheckCircle2, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Trash2
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { toast } from "@heroui/react/toast";
 import { Chip } from "@/components/chip";
+import { useConfirm } from "@/components/confirm-provider";
 import { AliyunAccountsPanel } from "@/components/aliyun-accounts-panel";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
@@ -105,6 +106,7 @@ const EMPTY_OCI_FORM = {
 };
 
 export default function AccountsPage() {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<"aws" | "oci" | "aliyun">("aws");
   const [aliyunAccountCount, setAliyunAccountCount] = useState(0);
 
@@ -303,7 +305,12 @@ export default function AccountsPage() {
   }
 
   async function removeAccount(account: AwsAccount) {
-    if (!window.confirm(`確定刪除 AWS 帳號「${account.name}」？`)) {
+    if (!(await confirm({
+      title: "刪除 AWS 帳號",
+      message: `確定刪除 AWS 帳號「${account.name}」？`,
+      confirmLabel: "刪除",
+      danger: true,
+    }))) {
       return;
     }
     try {
@@ -551,7 +558,12 @@ export default function AccountsPage() {
   }
 
   async function removeOciAccount(account: OciAccount) {
-    if (!window.confirm(`確定刪除 OCI 帳號「${account.name}」？`)) {
+    if (!(await confirm({
+      title: "刪除 OCI 帳號",
+      message: `確定刪除 OCI 帳號「${account.name}」？`,
+      confirmLabel: "刪除",
+      danger: true,
+    }))) {
       return;
     }
     try {

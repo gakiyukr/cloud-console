@@ -10,6 +10,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FormModal } from "@/components/form-modal";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
@@ -568,14 +569,6 @@ export default function NetworkPage() {
                         <span className="text-xs text-muted">{expanded ? "收起" : "展開"}</span>
                       </div>
                     </button>
-                    {renameListId === list.id ? (
-                      <div className="flex gap-2 px-4 pb-3" onClick={event => event.stopPropagation()}>
-                        <Input aria-label="安全清單名稱" value={renameName} onChange={event => setRenameName(event.target.value)} />
-                        <Button size="sm" variant="primary" isDisabled={savingListName} onPress={() => void submitRenameList(list)}>{savingListName ? "儲存中…" : "儲存名稱"}</Button>
-                        <Button size="sm" variant="secondary" onPress={() => setRenameListId(null)}>取消</Button>
-                      </div>
-                    ) : null}
-
                     {expanded ? (
                       <div className="border-t border-divider px-4 py-3">
                         <p className={`mb-3 text-xs ${usedSubnets.length === 0 ? "text-warning" : "text-muted"}`}>
@@ -601,7 +594,7 @@ export default function NetworkPage() {
                             </Button>
                           </div>
                           <div className="flex flex-wrap gap-1">
-                            <Button size="sm" variant="secondary" onPress={() => { setRenameName(list.name); setRenameListId(renameListId === list.id ? null : list.id); }}>
+                            <Button size="sm" variant="secondary" onPress={() => { setRenameName(list.name); setRenameListId(list.id); }}>
                               改名
                             </Button>
                             <Button
@@ -1034,6 +1027,33 @@ export default function NetworkPage() {
           </div>
         ) : null}
       </ConfirmDialog>
+
+      <FormModal
+        open={renameListId !== null}
+        onOpenChange={open => { if (!open) setRenameListId(null); }}
+        title="重新命名安全清單"
+        footer={(
+          <>
+            <Button size="sm" variant="secondary" onPress={() => setRenameListId(null)}>取消</Button>
+            <Button
+              size="sm"
+              variant="primary"
+              isDisabled={savingListName || !renameName.trim()}
+              onPress={() => {
+                const list = lists.find(item => item.id === renameListId);
+                if (list) void submitRenameList(list);
+              }}
+            >
+              {savingListName ? "儲存中…" : "儲存名稱"}
+            </Button>
+          </>
+        )}
+      >
+        <div className="grid gap-2">
+          <Label htmlFor="security-list-name">名稱</Label>
+          <Input id="security-list-name" value={renameName} maxLength={255} onChange={event => setRenameName(event.target.value)} />
+        </div>
+      </FormModal>
     </div>
   );
 }

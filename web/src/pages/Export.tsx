@@ -7,14 +7,25 @@ import { Download, Loader2, ShieldAlert } from "lucide-react";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { apiFetch, readError, toastDanger } from "@/lib/api-client";
+import { useConfirm } from "@/components/confirm-provider";
 
 export default function ExportPage() {
+  const confirm = useConfirm();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reencryptKey, setReencryptKey] = useState("");
 
   async function download() {
     if (!confirmed || busy) return;
+    const plaintext = !reencryptKey.trim();
+    if (!(await confirm({
+      title: "匯出 JSON",
+      message: plaintext
+        ? "此檔案會包含 AWS Secret Access Key、OCI 私鑰與 OIDC client secret 的明文。確定要下載？"
+        : "將使用你填入的金鑰重新加密後匯出，檔案不含明文憑證。確定要下載？",
+      confirmLabel: "下載",
+      danger: plaintext,
+    }))) return;
     setBusy(true);
     try {
       const response = await apiFetch("/api/export", {

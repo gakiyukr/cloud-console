@@ -4,6 +4,7 @@ import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { useConfirm } from '@/components/confirm-provider'
 import { ALIYUN_REGION_OPTIONS, aliyunRegionLabel } from '@/lib/aliyun-regions'
 
 type GuardInstance = {
@@ -98,8 +99,22 @@ function levelClass(level?: string | null): string {
 }
 
 function ModalShell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => document.removeEventListener('keydown', handleKey)
+  }, [onClose])
+
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
+    >
       <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl border bg-white p-5 shadow-xl dark:bg-zinc-900">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
@@ -123,6 +138,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm outline-none focus:border-default-400'
 
 export default function AliyunPage() {
+  const confirm = useConfirm()
   const [status, setStatus] = useState<GuardStatus | null>(null)
   const [accounts, setAccounts] = useState<Array<{ id: number; name: string; enabled: boolean }>>([])
   const [loading, setLoading] = useState(true)
@@ -168,7 +184,7 @@ export default function AliyunPage() {
   }
 
   async function power(item: GuardInstance, action: 'start' | 'stop') {
-    if (action === 'stop' && !window.confirm(`確定要關閉「${item.name}」？`)) return
+    if (action === 'stop' && !(await confirm(`確定要關閉「${item.name}」？`))) return
     setBusy(`power-${item.index}`)
     try {
       const response = await apiFetch(`/api/guard/instances/${item.index}/power`, {
@@ -202,7 +218,12 @@ export default function AliyunPage() {
   }
 
   async function remove(item: GuardInstance) {
-    if (!window.confirm(`確定要從守護清單移除「${item.name}」？（不會刪除阿里雲執行個體）`)) return
+    if (!(await confirm({
+      title: '移除守護實例',
+      message: `確定要從守護清單移除「${item.name}」？（不會刪除阿里雲執行個體）`,
+      confirmLabel: '移除',
+      danger: true,
+    }))) return
     setBusy(`delete-${item.index}`)
     try {
       const response = await apiFetch(`/api/guard/instances/${item.index}`, { method: 'DELETE' })

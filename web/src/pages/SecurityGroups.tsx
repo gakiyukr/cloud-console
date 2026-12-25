@@ -7,6 +7,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Chip } from "@/components/chip";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FormModal } from "@/components/form-modal";
 import { CustomSelect } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
@@ -582,31 +583,32 @@ export default function SecurityGroupsPage() {
         </Card.Content>
       </Card>
 
-      {createOpen ? (
-        <Card>
-          <Card.Header><Card.Title>建立 Security Group</Card.Title></Card.Header>
-          <Card.Content className="grid gap-3 p-4">
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="grid gap-1">
-                <Label htmlFor="new-sg-vpc">VPC</Label>
-                <CustomSelect id="new-sg-vpc" value={newGroupVpcId} options={createVpcOptions} placeholder="選擇 VPC" onChange={setNewGroupVpcId} />
-              </div>
-              <div className="grid gap-1">
-                <Label htmlFor="new-sg-name">名稱</Label>
-                <Input id="new-sg-name" value={newGroupName} maxLength={255} onChange={event => setNewGroupName(event.target.value)} />
-              </div>
-              <div className="grid gap-1">
-                <Label htmlFor="new-sg-description">描述</Label>
-                <Input id="new-sg-description" value={newGroupDescription} maxLength={255} placeholder="必填，例如：Web 前端允許 HTTP/HTTPS" onChange={event => setNewGroupDescription(event.target.value)} />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>取消</Button>
-              <Button size="sm" variant="primary" isDisabled={creatingGroup} onPress={() => void submitCreateGroup()}>{creatingGroup ? "建立中…" : "建立"}</Button>
-            </div>
-          </Card.Content>
-        </Card>
-      ) : null}
+      <FormModal
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        title="建立 Security Group"
+        footer={(
+          <>
+            <Button size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>取消</Button>
+            <Button size="sm" variant="primary" isDisabled={creatingGroup} onPress={() => void submitCreateGroup()}>{creatingGroup ? "建立中…" : "建立"}</Button>
+          </>
+        )}
+      >
+        <div className="grid gap-3">
+          <div className="grid gap-1">
+            <Label htmlFor="new-sg-vpc">VPC</Label>
+            <CustomSelect id="new-sg-vpc" value={newGroupVpcId} options={createVpcOptions} placeholder="選擇 VPC" onChange={setNewGroupVpcId} />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor="new-sg-name">名稱</Label>
+            <Input id="new-sg-name" value={newGroupName} maxLength={255} onChange={event => setNewGroupName(event.target.value)} />
+          </div>
+          <div className="grid gap-1">
+            <Label htmlFor="new-sg-description">描述</Label>
+            <Input id="new-sg-description" value={newGroupDescription} maxLength={255} placeholder="必填，例如：Web 前端允許 HTTP/HTTPS" onChange={event => setNewGroupDescription(event.target.value)} />
+          </div>
+        </div>
+      </FormModal>
 
       <Card>
         <Card.Header>
