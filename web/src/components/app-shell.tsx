@@ -6,8 +6,8 @@ import {
   ChevronDown,
   Cloud,
   CloudCog,
-  Download,
   Cpu,
+  Download,
   Globe2,
   KeyRound,
   LayoutDashboard,
@@ -40,7 +40,7 @@ interface NavGroup {
   items: NavItem[]
 }
 
-// M1 只顯示已移植的頁面；其餘導覽在後續里程碑補回。
+/** 二級導覽：依雲平台分組；總覽跨雲，維持獨立入口。 */
 const NAV_GROUPS: NavGroup[] = [
   {
     id: "aws",
@@ -57,9 +57,9 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/instances", label: "執行個體", icon: Cpu },
       { href: "/network", label: "虛擬網路", icon: Network },
-      { href: "/reserved-ips", label: "保留 IP", icon: Globe2 },
-      { href: "/observability", label: "監控", icon: Activity },
       { href: "/tenant", label: "租戶與 IAM", icon: Users },
+      { href: "/observability", label: "監控與成本", icon: Activity },
+      { href: "/reserved-ips", label: "保留 IP", icon: Globe2 },
     ],
   },
   {
@@ -75,9 +75,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/logs", label: "操作日誌", icon: ScrollText },
       { href: "/accounts", label: "帳號管理", icon: KeyRound },
-      { href: "/share", label: "分享連結", icon: Share2 },
-      { href: "/ddns", label: "DDNS", icon: CloudCog },
       { href: "/export", label: "匯出 JSON", icon: Download },
+      { href: "/share", label: "分享連結", icon: Share2 },
       { href: "/settings", label: "設定", icon: Settings },
     ],
   },
@@ -258,7 +257,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   // 登出請求失敗仍清除本地狀態並回登入頁
                 } finally {
                   clearCsrfToken();
-                  router.replace("/logout");
+                  router.replace("/login");
                 }
               }}
             >
