@@ -4,10 +4,12 @@
 // Lightsail 另提供「開防火牆」（一鍵全開），EC2 的規則管理在 Security Group 頁；
 // Wavelength 只存在於 EC2。電源操作、IPv6、防火牆、換 IP、終止的確認流程由
 // 頁面持有（各平台頁面需要自己的對話框文案），本元件只負責呈現與觸發回呼。
+import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Chip } from "@/components/chip";
 import { regionLabel } from "@/lib/regions";
-import { Dropdown } from "@heroui/react/dropdown";
+import { Button } from "@heroui/react/button";
+import { Modal } from "@heroui/react/modal";
 import { Table } from "@/components/table-lazy";
 import { NoSsr } from "@/components/no-ssr";
 import { copyToClipboard, stateBadgeVariant, stateLabel } from "@/lib/machine-display";
@@ -83,6 +85,7 @@ export function MachineTable({
   onRefresh,
   actions,
 }: MachineTableProps) {
+  const [actionTarget, setActionTarget] = useState<MachineRow | null>(null);
   // 後端 /api/machines/:id/reboot-ip 已同時支援 EC2 與 Lightsail；
   // Lightsail 由 rotateLightsailPublicIp 處理動態 IP 與 Static IP 重配。
   const showRebootIp = Boolean(actions.onRebootIp);
@@ -95,36 +98,12 @@ export function MachineTable({
   const actionsHeaderClass = "sticky right-0 z-20 bg-[var(--default)]";
   const tableMinWidthClass = "min-w-[1580px]";
 
-  function handleAction(key: string, machine: MachineRow) {
-    switch (key) {
-      case "refresh":
-        onRefresh();
-        break;
-      case "start":
-        actions.onStart(machine);
-        break;
-      case "stop":
-        actions.onStop(machine);
-        break;
-      case "reboot":
-        actions.onReboot(machine);
-        break;
-      case "reboot-ip":
-        actions.onRebootIp?.(machine);
-        break;
-      case "ipv6":
-        actions.onIpv6?.(machine);
-        break;
-      case "firewall":
-        actions.onOpenFirewall?.(machine);
-        break;
-      case "rules":
-        actions.onManageFirewall?.(machine);
-        break;
-      case "terminate":
-        actions.onTerminate(machine);
-        break;
-    }
+  // 先關閉操作彈窗，再讓頁面自己的確認框接手，避免兩層 Modal 疊在一起。
+  function runAction(callback: (machine: MachineRow) => void) {
+    const target = actionTarget;
+    if (!target) return;
+    setActionTarget(null);
+    window.setTimeout(() => callback(target), 0);
   }
 
   if (loading) {
@@ -142,6 +121,7 @@ export function MachineTable({
   const showIpv6Column = machines.some(machine => !machine.isWavelength);
 
   return (
+    <>
     <NoSsr>
       <Table.Root>
         <Table.ScrollContainer>
@@ -226,42 +206,14 @@ export function MachineTable({
                     )}
                   </Table.Cell>
                   <Table.Cell className={actionsCellClass}>
-                    <Dropdown.Root>
-                      <Dropdown.Trigger
-                        isDisabled={refreshing || actionPendingId !== null}
-                        className="inline-flex h-8 items-center justify-center rounded-md border border-divider bg-default px-3 text-xs font-medium text-default-foreground hover:bg-default/80"
-                      >
-                        操作
-                      </Dropdown.Trigger>
-                      <Dropdown.Popover>
-                        <Dropdown.Menu>
-                          <Dropdown.Item id="refresh" isDisabled={refreshing} onAction={() => handleAction("refresh", machine)}>重新整理狀態</Dropdown.Item>
-                          {machine.state !== "running" ? (
-                            <Dropdown.Item id="start" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("start", machine)}>啟動</Dropdown.Item>
-                          ) : (
-                            <>
-                              <Dropdown.Item id="reboot" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("reboot", machine)}>重啟</Dropdown.Item>
-                              {showRebootIp ? (
-                                <Dropdown.Item id="reboot-ip" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("reboot-ip", machine)}>更換 IP</Dropdown.Item>
-                              ) : null}
-                              {showIpv6 && !machine.isWavelength ? (
-                                <Dropdown.Item id="ipv6" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("ipv6", machine)}>IPv6</Dropdown.Item>
-                              ) : null}
-                              {showFirewall ? (
-                                <Dropdown.Item id="firewall" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("firewall", machine)}>開防火牆</Dropdown.Item>
-                              ) : null}
-                              {showManageFirewall ? (
-                                <Dropdown.Item id="rules" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("rules", machine)}>防火牆規則</Dropdown.Item>
-                              ) : null}
-                              <Dropdown.Item id="stop" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("stop", machine)}>關閉</Dropdown.Item>
-                            </>
-                          )}
-                          <Dropdown.Item id="terminate" isDisabled={actionPendingId === machine.id} className="text-danger" onAction={() => handleAction("terminate", machine)}>
-                            終止
-                          </Dropdown.Item>
-                        </Dropdown.Menu>
-                      </Dropdown.Popover>
-                    </Dropdown.Root>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={refreshing || actionPendingId !== null}
+                      onPress={() => setActionTarget(machine)}
+                    >
+                      操作
+                    </Button>
                   </Table.Cell>
                 </Table.Row>
               ))}
@@ -270,5 +222,55 @@ export function MachineTable({
         </Table.ScrollContainer>
       </Table.Root>
     </NoSsr>
+
+    <Modal.Root isOpen={actionTarget !== null} onOpenChange={open => { if (!open) setActionTarget(null); }}>
+      <Modal.Backdrop>
+        <Modal.Container size="sm" placement="center">
+          <Modal.Dialog>
+            <Modal.Header>
+              <Modal.Heading>{actionTarget?.name || actionTarget?.instanceId || "機器"} · 操作</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              {actionTarget ? (
+                <div className="grid gap-2">
+                  <Button
+                    variant="secondary"
+                    isDisabled={refreshing}
+                    onPress={() => { setActionTarget(null); window.setTimeout(onRefresh, 0); }}
+                  >
+                    重新整理狀態
+                  </Button>
+                  {actionTarget.state !== "running" ? (
+                    <Button
+                      variant="secondary"
+                      isDisabled={actionPendingId === actionTarget.id}
+                      onPress={() => runAction(actions.onStart)}
+                    >
+                      啟動
+                    </Button>
+                  ) : (
+                    <>
+                      <Button variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onReboot)}>重啟</Button>
+                      {showRebootIp ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onRebootIp!)}>更換 IP</Button> : null}
+                      {showIpv6 && !actionTarget.isWavelength ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onIpv6!)}>IPv6</Button> : null}
+                      {showFirewall ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onOpenFirewall!)}>開防火牆</Button> : null}
+                      {showManageFirewall ? <Button variant="secondary" isDisabled={actionPendingId !== null || busyPending} onPress={() => runAction(actions.onManageFirewall!)}>防火牆規則</Button> : null}
+                      <Button variant="secondary" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onStop)}>關閉</Button>
+                    </>
+                  )}
+                  <Button variant="danger" isDisabled={actionPendingId === actionTarget.id} onPress={() => runAction(actions.onTerminate)}>
+                    終止
+                  </Button>
+                </div>
+              ) : null}
+            </Modal.Body>
+            <Modal.Footer>
+              <Button variant="secondary" onPress={() => setActionTarget(null)}>關閉</Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal.Root>
+    </>
   );
 }
