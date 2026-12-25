@@ -94,7 +94,13 @@ func (p *Provider) ListRegions(ctx context.Context) ([]Region, error) {
 			out = append(out, region)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	// 主區域優先，其餘依區域代碼排序；避免 home region 因代碼字母順序被排到最後。
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].IsHome != out[j].IsHome {
+			return out[i].IsHome
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out, nil
 }
 

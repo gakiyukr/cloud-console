@@ -421,9 +421,11 @@ export default function TenantPage() {
                   <Copy aria-hidden size={12} />
                 </button>
                 {tenancy.description ? (
-                  <p className="text-xs text-muted">{tenancy.description}</p>
+                  <p className="text-xs text-muted">租戶描述：{tenancy.description}</p>
                 ) : null}
-                <p className="text-xs text-muted">主區域：{tenancy.homeRegionKey || "—"}</p>
+                {regions.length === 0 && tenancy.homeRegionKey ? (
+                  <p className="text-xs text-muted">主區域：{tenancy.homeRegionKey}</p>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {regions.map(item => (
