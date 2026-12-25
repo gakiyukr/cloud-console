@@ -227,7 +227,7 @@ export default function DashboardPage() {
       state: m.state || "未知",
       variant: stateBadgeVariant(m.state || null),
       label: stateLabel(m.state || null),
-      link: m.platform === "lightsail" ? "/lightsail" : "/ec2",
+      link: m.platform === "lightsail" ? "/aws/lightsail" : "/aws/ec2",
     })),
     ...ociInstances.map(i => ({
       key: `oci-${i.id}`,
@@ -241,7 +241,7 @@ export default function DashboardPage() {
       state: i.lifecycleState,
       variant: (i.lifecycleState === "RUNNING" ? "primary" : "secondary") as "primary" | "secondary" | "soft",
       label: i.lifecycleState === "RUNNING" ? "執行中" : i.lifecycleState,
-      link: "/instances",
+      link: "/oci/instances",
     })),
   ];
 
@@ -307,13 +307,13 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex items-center justify-between border-t border-divider pt-3">
                   <Link
-                    href="/ec2/new"
+                    href="/aws/ec2/new"
                     className="flex items-center gap-1 text-xs text-muted hover:text-foreground"
                   >
                     <Plus size={14} /> 新增機器
                   </Link>
                   <Link
-                    href="/ec2"
+                    href="/aws/ec2"
                     className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-foreground hover:bg-default transition-colors"
                   >
                     前往管理 <ArrowRight size={14} />
@@ -346,13 +346,13 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex items-center justify-between border-t border-divider pt-3">
                   <Link
-                    href="/lightsail/new"
+                    href="/aws/lightsail/new"
                     className="flex items-center gap-1 text-xs text-muted hover:text-foreground"
                   >
                     <Plus size={14} /> 新增實例
                   </Link>
                   <Link
-                    href="/lightsail"
+                    href="/aws/lightsail"
                     className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-foreground hover:bg-default transition-colors"
                   >
                     前往管理 <ArrowRight size={14} />
@@ -391,13 +391,13 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex items-center justify-between border-t border-divider pt-3">
                   <Link
-                    href="/instances/new"
+                    href="/oci/instances/new"
                     className="flex items-center gap-1 text-xs text-muted hover:text-foreground"
                   >
                     <Plus size={14} /> 建立執行個體
                   </Link>
                   <Link
-                    href="/instances"
+                    href="/oci/instances"
                     className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-foreground hover:bg-default transition-colors"
                   >
                     前往管理 <ArrowRight size={14} />

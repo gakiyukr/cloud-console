@@ -447,7 +447,7 @@ export default function WavelengthPage() {
     <div className="flex w-full flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <Link href="/ec2" className="text-xs text-muted underline-offset-4 hover:underline">
+          <Link href="/aws/ec2" className="text-xs text-muted underline-offset-4 hover:underline">
             ← 返回 EC2
           </Link>
           <h2 className="text-2xl font-bold tracking-tight">新增 EC2</h2>

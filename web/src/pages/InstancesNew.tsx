@@ -464,7 +464,7 @@ export default function NewInstancePage() {
       }
       appendLog("完成，即將返回清單頁");
       toast.success(payload.message || "建立已送出");
-      router.push("/instances");
+      router.push("/oci/instances");
     } catch (error) {
       appendLog("流程中止", { error: error instanceof Error ? error.message : String(error) });
       toastDanger(error instanceof Error ? error.message : "建立執行個體失敗");
@@ -485,7 +485,7 @@ export default function NewInstancePage() {
   return (
     <div className="flex w-full flex-col gap-6">
       <div className="flex items-center gap-3">
-        <Link href="/instances" aria-label="回執行個體總覽" className="text-muted hover:text-foreground">
+        <Link href="/oci/instances" aria-label="回執行個體總覽" className="text-muted hover:text-foreground">
           <ArrowLeft aria-hidden size={20} />
         </Link>
         <div>
@@ -860,7 +860,7 @@ export default function NewInstancePage() {
           </Card>
 
           <div className="flex justify-end gap-2">
-            <Link href="/instances">
+            <Link href="/oci/instances">
               <Button variant="secondary" isDisabled={submitting}>取消</Button>
             </Link>
             <Button type="submit" isDisabled={!canSubmit}>

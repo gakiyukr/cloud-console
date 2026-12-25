@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ToastProvider } from './components/toast-provider'
 import { ConsoleLayout } from './ConsoleLayout'
 import AuthErrorPage from './pages/AuthError'
@@ -42,10 +42,15 @@ function NotFound() {
       <div className="text-center">
         <p className="text-sm text-default-500">404</p>
         <h1 className="mt-2 text-xl font-semibold">頁面不存在</h1>
-        <a className="mt-4 inline-block text-sm underline" href="/ec2">返回 EC2</a>
+        <a className="mt-4 inline-block text-sm underline" href="/aws/ec2">返回 EC2</a>
       </div>
     </div>
   )
+}
+
+function LegacyRedirect({ to }: { to: string }) {
+  const location = useLocation()
+  return <Navigate to={{ pathname: to, search: location.search }} replace />
 }
 
 createRoot(document.getElementById('root')!).render(
@@ -60,22 +65,36 @@ createRoot(document.getElementById('root')!).render(
         <Route path="/share/:token" element={<ShareViewPage />} />
         <Route element={<ConsoleLayout />}>
           <Route path="/" element={<DashboardPage />} />
-          <Route path="/ec2" element={<Ec2Page />} />
-          <Route path="/ec2/new" element={<Ec2NewPage />} />
+          <Route path="/aws/ec2" element={<Ec2Page />} />
+          <Route path="/aws/ec2/new" element={<Ec2NewPage />} />
+          <Route path="/aws/ec2/new/wavelength" element={<Ec2NewWavelengthPage />} />
+          <Route path="/aws/lightsail" element={<LightsailPage />} />
+          <Route path="/aws/lightsail/new" element={<LightsailNewPage />} />
+          <Route path="/aws/security-groups" element={<SecurityGroupsPage />} />
+          <Route path="/aws/wavelength" element={<WavelengthPage />} />
+          <Route path="/oci/instances" element={<InstancesPage />} />
+          <Route path="/oci/instances/new" element={<InstancesNewPage />} />
+          <Route path="/oci/network" element={<NetworkPage />} />
+          <Route path="/oci/reserved-ips" element={<ReservedIPsPage />} />
+          <Route path="/oci/observability" element={<ObservabilityPage />} />
+          <Route path="/oci/tenant" element={<TenantPage />} />
+          <Route path="/aliyun/guard" element={<AliyunPage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/lightsail" element={<LightsailPage />} />
-          <Route path="/lightsail/new" element={<LightsailNewPage />} />
-          <Route path="/wavelength" element={<WavelengthPage />} />
-          <Route path="/ec2/new/wavelength" element={<Ec2NewWavelengthPage />} />
           <Route path="/export" element={<ExportPage />} />
-          <Route path="/security-groups" element={<SecurityGroupsPage />} />
-          <Route path="/instances" element={<InstancesPage />} />
-          <Route path="/instances/new" element={<InstancesNewPage />} />
-          <Route path="/network" element={<NetworkPage />} />
-          <Route path="/reserved-ips" element={<ReservedIPsPage />} />
-          <Route path="/observability" element={<ObservabilityPage />} />
-          <Route path="/tenant" element={<TenantPage />} />
-          <Route path="/aliyun" element={<AliyunPage />} />
+          <Route path="/ec2" element={<LegacyRedirect to="/aws/ec2" />} />
+          <Route path="/ec2/new" element={<LegacyRedirect to="/aws/ec2/new" />} />
+          <Route path="/ec2/new/wavelength" element={<LegacyRedirect to="/aws/ec2/new/wavelength" />} />
+          <Route path="/lightsail" element={<LegacyRedirect to="/aws/lightsail" />} />
+          <Route path="/lightsail/new" element={<LegacyRedirect to="/aws/lightsail/new" />} />
+          <Route path="/security-groups" element={<LegacyRedirect to="/aws/security-groups" />} />
+          <Route path="/wavelength" element={<LegacyRedirect to="/aws/ec2/new/wavelength" />} />
+          <Route path="/instances" element={<LegacyRedirect to="/oci/instances" />} />
+          <Route path="/instances/new" element={<LegacyRedirect to="/oci/instances/new" />} />
+          <Route path="/network" element={<LegacyRedirect to="/oci/network" />} />
+          <Route path="/reserved-ips" element={<LegacyRedirect to="/oci/reserved-ips" />} />
+          <Route path="/observability" element={<LegacyRedirect to="/oci/observability" />} />
+          <Route path="/tenant" element={<LegacyRedirect to="/oci/tenant" />} />
+          <Route path="/aliyun" element={<LegacyRedirect to="/aliyun/guard" />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/share" element={<SharePage />} />

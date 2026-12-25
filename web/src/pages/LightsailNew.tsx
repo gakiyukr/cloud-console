@@ -309,7 +309,7 @@ export default function LightsailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/lightsail" className="text-xs text-muted underline-offset-4 hover:underline">
+        <Link href="/aws/lightsail" className="text-xs text-muted underline-offset-4 hover:underline">
           ← 返回 Lightsail
         </Link>
         <div className="mt-1 flex items-center gap-3">

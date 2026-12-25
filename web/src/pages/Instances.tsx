@@ -616,7 +616,7 @@ export default function InstancesPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link href={`/instances/new${accountId ? `?account_id=${encodeURIComponent(accountId)}` : ""}${accountId && regionFilter ? `&region=${encodeURIComponent(regionFilter)}` : ""}`}>
+          <Link href={`/oci/instances/new${accountId ? `?account_id=${encodeURIComponent(accountId)}` : ""}${accountId && regionFilter ? `&region=${encodeURIComponent(regionFilter)}` : ""}`}>
             <Button size="sm" variant="secondary">
               <Plus aria-hidden size={16} />
               新增執行個體

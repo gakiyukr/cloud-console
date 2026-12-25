@@ -328,7 +328,7 @@ export default function LightsailOverviewPage() {
             加入既有機器
           </Button>
           <Link
-            href="/lightsail/new"
+            href="/aws/lightsail/new"
             className="inline-flex h-8 items-center gap-2 rounded-md bg-[var(--accent)] px-3 text-sm font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
           >
             <Zap aria-hidden size={16} />

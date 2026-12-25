@@ -30,7 +30,7 @@ export default function Ec2OverviewPage() {
         </div>
         <div className="flex items-center gap-2">
           <Link
-            href="/ec2/new"
+            href="/aws/ec2/new"
             className="inline-flex h-8 items-center gap-2 rounded-md bg-[var(--accent)] px-3 text-sm font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
           >
             <Server aria-hidden size={16} />

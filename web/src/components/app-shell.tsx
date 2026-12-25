@@ -46,27 +46,27 @@ const NAV_GROUPS: NavGroup[] = [
     id: "aws",
     label: "AWS",
     items: [
-      { href: "/ec2", label: "EC2", icon: Server },
-      { href: "/lightsail", label: "Lightsail", icon: Zap },
-      { href: "/security-groups", label: "防火牆", icon: Shield },
+      { href: "/aws/ec2", label: "EC2", icon: Server },
+      { href: "/aws/lightsail", label: "Lightsail", icon: Zap },
+      { href: "/aws/security-groups", label: "防火牆", icon: Shield },
     ],
   },
   {
     id: "oracle",
     label: "Oracle Cloud",
     items: [
-      { href: "/instances", label: "執行個體", icon: Cpu },
-      { href: "/network", label: "虛擬網路", icon: Network },
-      { href: "/tenant", label: "租戶與 IAM", icon: Users },
-      { href: "/observability", label: "監控與成本", icon: Activity },
-      { href: "/reserved-ips", label: "保留 IP", icon: Globe2 },
+      { href: "/oci/instances", label: "執行個體", icon: Cpu },
+      { href: "/oci/network", label: "虛擬網路", icon: Network },
+      { href: "/oci/tenant", label: "租戶與 IAM", icon: Users },
+      { href: "/oci/observability", label: "監控與成本", icon: Activity },
+      { href: "/oci/reserved-ips", label: "保留 IP", icon: Globe2 },
     ],
   },
   {
     id: "aliyun",
     label: "阿里雲",
     items: [
-      { href: "/aliyun", label: "守護與實例", icon: Cloud },
+      { href: "/aliyun/guard", label: "守護與實例", icon: Cloud },
     ],
   },
   {
