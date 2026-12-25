@@ -395,7 +395,7 @@ export default function AliyunPage() {
       </div>
 
       <Card className="min-w-0">
-        <Card.Header className="flex items-center justify-between p-4">
+        <Card.Header className="flex flex-row items-center justify-between p-4">
           <Card.Title className="text-base">受管實例</Card.Title>
           <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => load().catch(error => toastDanger(String(error)))}>
             <RefreshCw size={16} /> 重新整理

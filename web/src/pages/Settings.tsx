@@ -2,7 +2,7 @@
 
 // 設定：SSH 公鑰庫（部署登入用）、DDNS（Cloudflare）與人機驗證（Cap）。
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Cloud, KeyRound, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Activity, Cloud, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "@heroui/react/toast";
 import { Chip } from "@/components/chip";
 import { useConfirm } from "@/components/confirm-provider";
@@ -17,6 +17,16 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CustomSelect } from "@/components/ui/select";
+
+type SettingsTab = "security" | "ssh" | "ddns" | "captcha" | "proxy"
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
+  { id: "security", label: "帳戶安全" },
+  { id: "ssh", label: "機器登入" },
+  { id: "ddns", label: "DDNS" },
+  { id: "captcha", label: "人機驗證" },
+  { id: "proxy", label: "出口代理" },
+]
 
 // 尾段自由文字（email、主機名等）作為備註顯示
 function keyComment(publicKey: string) {
@@ -35,6 +45,7 @@ function formatCreatedAt(value: string) {
 
 export default function SettingsPage() {
   const confirm = useConfirm();
+  const [activeTab, setActiveTab] = useState<SettingsTab>("security");
   const [keys, setKeys] = useState<SshPublicKeyOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -560,14 +571,43 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="flex w-full flex-col gap-8">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight">設定</h2>
-        <p className="text-sm text-muted">管理 SSO、SSH 公鑰、DDNS（Cloudflare）與人機驗證設定</p>
+    <div className="flex w-full flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">設定</h2>
+          <p className="text-sm text-muted">帳戶安全、機器登入、DDNS、人機驗證與出口代理</p>
+        </div>
+        <Button variant="secondary" size="sm" onPress={() => window.location.reload()}>
+          <RefreshCw aria-hidden size={16} />
+          重新載入
+        </Button>
       </div>
 
-      <AccountSecurityPanel />
+      <div className="grid gap-6 lg:grid-cols-[220px_1fr] lg:items-start">
+        <nav aria-label="設定分類" className="flex gap-1 overflow-x-auto lg:sticky lg:top-24 lg:flex-col lg:overflow-visible">
+          {SETTINGS_TABS.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-current={activeTab === tab.id ? "page" : undefined}
+              onClick={() => setActiveTab(tab.id)}
+              className={`shrink-0 rounded-lg px-4 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === tab.id
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted hover:bg-default hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
 
+        <div className="min-w-0 space-y-6">
+          <div className={activeTab === "security" ? "" : "hidden"}>
+            <AccountSecurityPanel />
+          </div>
+
+          <div className={activeTab === "ssh" ? "" : "hidden"}>
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -613,8 +653,10 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+          </div>
 
       {/* DDNS（Cloudflare）：多域名＋前綴綁定 */}
+          <div className={activeTab === "ddns" ? "" : "hidden"}>
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -736,8 +778,10 @@ export default function SettingsPage() {
           </Card.Content>
         </Card>
       </section>
+          </div>
 
       {/* 人機驗證（多渠道備援：Cap、Cloudflare Turnstile、hCaptcha） */}
+          <div className={activeTab === "captcha" ? "" : "hidden"}>
       <section className="space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck aria-hidden size={20} />
@@ -927,8 +971,10 @@ export default function SettingsPage() {
           </Card.Content>
         </Card>
       </section>
+          </div>
 
       {/* 出口代理池（HTTP / HTTPS / SOCKS5） */}
+          <div className={activeTab === "proxy" ? "" : "hidden"}>
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1140,6 +1186,9 @@ export default function SettingsPage() {
           </Card.Content>
         </Card>
       </section>
+          </div>
+        </div>
+      </div>
 
       <FormModal
         open={keyOpen}

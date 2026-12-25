@@ -768,7 +768,7 @@ export default function SecurityGroupsPage() {
         >
           <div className="w-full max-w-3xl">
             <Card className="shadow-xl">
-              <Card.Header className="flex items-center justify-between gap-3">
+              <Card.Header className="flex flex-row items-center justify-between gap-3">
                 <Card.Title>{ruleDraft.ruleId ? "編輯" : "新增"}{ruleDraft.direction === "ingress" ? "入站" : "出站"}規則 · {currentRuleGroup.name}</Card.Title>
                 <Button size="sm" variant="ghost" aria-label="關閉" onPress={() => setRuleDraft(null)}>關閉</Button>
               </Card.Header>

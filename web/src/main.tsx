@@ -20,6 +20,7 @@ import ObservabilityPage from './pages/Observability'
 import TenantPage from './pages/Tenant'
 import DDnsPage from './pages/DDns'
 import SettingsPage from './pages/Settings'
+import SystemPage from './pages/System'
 import Ec2NewPage from './pages/Ec2New'
 import LightsailNewPage from './pages/LightsailNew'
 import InstancesNewPage from './pages/InstancesNew'
@@ -84,6 +85,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/oci/tenant" element={<TenantPage />} />
           <Route path="/aliyun/guard" element={<AliyunPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/system" element={<SystemPage />} />
           <Route path="/export" element={<ExportPage />} />
           <Route path="/ec2" element={<LegacyRedirect to="/aws/ec2" />} />
           <Route path="/ec2/new" element={<LegacyRedirect to="/aws/ec2/new" />} />

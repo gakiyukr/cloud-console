@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MonitorCog,
   Network,
   ScrollText,
   Server,
@@ -78,6 +79,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/export", label: "匯出 JSON", icon: Download },
       { href: "/share", label: "分享連結", icon: Share2 },
       { href: "/settings", label: "設定", icon: Settings },
+      { href: "/system", label: "系統", icon: MonitorCog },
     ],
   },
 ];
