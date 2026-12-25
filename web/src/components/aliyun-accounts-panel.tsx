@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
+import { Modal } from '@heroui/react/modal'
 import { Chip } from '@/components/chip'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
@@ -95,22 +96,35 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
       </div>
 
       {form && (
-        <Card><Card.Content className="grid gap-3 p-5 sm:grid-cols-2">
-          <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
-            <input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey ID</span>
-            <input className={inputClass} value={form.accessKeyId} onChange={e => setForm({ ...form, accessKeyId: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey Secret{editingId ? '（留空沿用）' : ''}</span>
-            <input className={inputClass} type={SECRET_INPUT_TYPE} value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} />
-          </label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> 啟用</label>
-          <div className="flex items-end justify-end gap-2">
-            <Button size="sm" variant="secondary" onPress={() => setForm(null)}>取消</Button>
-            <Button size="sm" isDisabled={saving} onPress={save}>{saving ? <Loader2 className="animate-spin" size={14} /> : null} 儲存</Button>
-          </div>
-        </Card.Content></Card>
+        <Modal.Root isOpen onOpenChange={open => { if (!open) { setForm(null); setEditingId(null); } }}>
+          <Modal.Backdrop>
+            <Modal.Container size="md" placement="center">
+              <Modal.Dialog>
+                <Modal.Header>
+                  <Modal.Heading>{editingId ? '編輯阿里雲帳號' : '新增阿里雲帳號'}</Modal.Heading>
+                </Modal.Header>
+                <Modal.Body>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
+                      <input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+                    </label>
+                    <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey ID</span>
+                      <input className={inputClass} value={form.accessKeyId} onChange={e => setForm({ ...form, accessKeyId: e.target.value })} />
+                    </label>
+                    <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey Secret{editingId ? '（留空沿用）' : ''}</span>
+                      <input className={inputClass} type={SECRET_INPUT_TYPE} value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> 啟用</label>
+                  </div>
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button size="sm" variant="secondary" onPress={() => { setForm(null); setEditingId(null); }}>取消</Button>
+                  <Button size="sm" isDisabled={saving} onPress={save}>{saving ? <Loader2 className="animate-spin" size={14} /> : null} 儲存</Button>
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal.Root>
       )}
 
       {loading ? <div className="border-y py-10 text-center text-sm text-muted">載入中…</div> : accounts.length === 0 ? (
@@ -133,8 +147,8 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
                 <p>更新：{item.updatedAt ? item.updatedAt.replace('T', ' ').slice(0, 19) : '—'}</p>
               </div>
               <div className="flex justify-end gap-1 border-t border-divider pt-3">
-                <Button size="sm" variant="ghost" onPress={() => openEdit(item)}><Pencil size={14} /></Button>
-                <Button size="sm" variant="danger" onPress={() => remove(item)}><Trash2 size={14} /></Button>
+                <Button size="sm" variant="ghost" aria-label="編輯阿里雲帳號" onPress={() => openEdit(item)}><Pencil size={14} /></Button>
+                <Button size="sm" variant="danger" aria-label="刪除阿里雲帳號" onPress={() => remove(item)}><Trash2 size={14} /></Button>
               </div>
             </Card.Content></Card>
           ))}
