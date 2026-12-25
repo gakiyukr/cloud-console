@@ -132,6 +132,9 @@ type Deps struct {
 	Key        []byte
 	Now        func() time.Time
 	GuardPaths guardconfig.Paths
+	Version    string
+	Commit     string
+	StartedAt  time.Time
 	AWSFactory func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
 	OCIFactory func(account store.OCIAccount) (OCIClient, error)
 }
@@ -142,6 +145,7 @@ type Server struct {
 
 	shareMu   sync.Mutex
 	shareJobs map[string]*shareJob
+	systemMu  sync.Mutex
 }
 
 type sessionKey struct{}
@@ -307,6 +311,12 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/instances/{id}", s.mutation(s.handleInstanceDelete))
 	mux.HandleFunc("POST /api/instances/{id}/action", s.mutation(s.handleInstanceAction))
 	mux.HandleFunc("GET /api/logs", s.protected(s.handleLogs))
+
+	// 系統資訊與版本更新（自架 binary + systemd）
+	mux.HandleFunc("GET /api/system", s.protected(s.handleSystemInfo))
+	mux.HandleFunc("GET /api/system/update", s.protected(s.handleSystemUpdateCheck))
+	mux.HandleFunc("POST /api/system/update", s.mutation(s.handleSystemUpdateApply))
+	mux.HandleFunc("POST /api/system/restart", s.mutation(s.handleSystemRestart))
 
 	// 分享連結（管理需登入；公開端點 token 即憑證）
 	mux.HandleFunc("GET /api/share-links", s.protected(s.handleShareLinksList))

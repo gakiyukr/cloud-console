@@ -164,6 +164,9 @@ func serve(cfg appconfig.Config) {
 		Key:        key,
 		Now:        time.Now,
 		GuardPaths: guardPaths,
+		Version:    version,
+		Commit:     commit,
+		StartedAt:  time.Now(),
 		AWSFactory: func(ctx context.Context, account store.AWSAccount) (httpapi.AWSClient, error) {
 			plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
 			if err != nil {
