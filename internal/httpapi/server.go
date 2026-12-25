@@ -92,6 +92,7 @@ type OCIClient interface {
 	DeleteReservedPublicIP(ctx context.Context, region, id string) error
 	ReleaseEphemeralForPrivateIP(ctx context.Context, region, compartment, privateIPID, keepID string) error
 	ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error)
+	ListInstanceNetworks(ctx context.Context, region, compartment string) (map[string]oci.InstanceNetwork, error)
 	RotateEphemeralPublicIP(ctx context.Context, region, compartment, instanceID string, cidrs []string) (*oci.RotateIPResult, error)
 	EnableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*oci.IPv6EnableResult, error)
 	DisableInstanceIPv6(ctx context.Context, region, compartment, instanceID string) (*oci.IPv6DisableResult, error)

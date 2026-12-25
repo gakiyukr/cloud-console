@@ -251,6 +251,9 @@ func (f *fakeOCI) DeleteReservedPublicIP(ctx context.Context, region, id string)
 func (f *fakeOCI) ReleaseEphemeralForPrivateIP(ctx context.Context, region, compartment, privateIPID, keepID string) error {
 	return nil
 }
+func (f *fakeOCI) ListInstanceNetworks(ctx context.Context, region, compartment string) (map[string]oci.InstanceNetwork, error) {
+	return map[string]oci.InstanceNetwork{"ocid1.instance.oc1..test": {PublicIP: "203.0.113.52", IPv6: "2001:db8::5"}}, nil
+}
 func (f *fakeOCI) ListInstanceVNICs(ctx context.Context, region, compartment, instanceID string) ([]oci.VNICOption, error) {
 	return []oci.VNICOption{{VNICID: "ocid1.vnic.oc1..v", DisplayName: "primary", PublicIP: "203.0.113.52", PrivateIPID: "ocid1.privateip.oc1..p"}}, nil
 }

@@ -43,7 +43,17 @@ func (s *Server) handleInstancesList(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "讀取 OCI 快取失敗")
 			return
 		}
-		if cachedAt != "" {
+		needsNetworkSync := false
+		if cachedAt != "" && len(cached) > 0 {
+			needsNetworkSync = true
+			for _, item := range cached {
+				if item.PublicIP != nil {
+					needsNetworkSync = false
+					break
+				}
+			}
+		}
+		if cachedAt != "" && !needsNetworkSync {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"instances": s.withOCIAliases(attachOCIEmptyAliases(cached)), "nextPage": nil,
 				"region": regionOr(region, account.Region), "cached": true, "cachedAt": cachedAt,
@@ -94,12 +104,22 @@ func (s *Server) syncOCIInstances(ctx context.Context, account *store.OCIAccount
 			continue
 		}
 		cached := make([]store.OCIInstance, 0, len(instances))
+		networks, _ := client.ListInstanceNetworks(ctx, region.Name, compartment)
 		for _, inst := range instances {
-			cached = append(cached, store.OCIInstance{
+			item := store.OCIInstance{
 				ID: inst.ID, AccountID: account.ID, Region: region.Name, DisplayName: inst.DisplayName,
 				LifecycleState: inst.LifecycleState, Shape: inst.Shape, AvailabilityDomain: inst.AvailabilityDomain,
 				TimeCreated: strPtrOrNil(inst.TimeCreated),
-			})
+			}
+			if network, ok := networks[inst.ID]; ok {
+				if network.PublicIP != "" {
+					item.PublicIP = strPtrOrNil(network.PublicIP)
+				}
+				if network.IPv6 != "" {
+					item.IPv6Address = strPtrOrNil(network.IPv6)
+				}
+			}
+			cached = append(cached, item)
 		}
 		if err := store.ReplaceOCICache(s.deps.DB, account.ID, region.Name, cached); err != nil {
 			return nil, "", err
