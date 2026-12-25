@@ -10,6 +10,7 @@ import { Chip } from '@/components/chip'
 import { useConfirm } from '@/components/confirm-provider'
 import { toast } from '@heroui/react/toast'
 import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+import { formatOperationTime } from '@/lib/operation-log'
 
 type AliyunAccount = {
   id: number
@@ -151,7 +152,7 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
               </div>
               <div className="grid gap-1 text-xs text-muted">
                 <p>Secret：•••• {item.secretHint}</p>
-                <p>更新：{item.updatedAt ? item.updatedAt.replace('T', ' ').slice(0, 19) : '—'}</p>
+                <p>更新：{formatOperationTime(item.updatedAt, true)}</p>
               </div>
               <div className="flex justify-end gap-1 border-t border-divider pt-3">
                 <Button size="sm" variant="ghost" aria-label="編輯阿里雲帳號" onPress={() => openEdit(item)}><Pencil size={14} /></Button>

@@ -14,6 +14,7 @@ import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { Modal } from "@heroui/react/modal";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { formatOperationTime } from "@/lib/operation-log";
 import { regionLabel } from "@/lib/regions";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -206,18 +207,31 @@ export default function AccountsPage() {
     }
   }, []);
 
+  const loadAliyunCount = useCallback(async () => {
+    try {
+      const response = await apiFetch("/api/aliyun-accounts");
+      if (!response.ok) return;
+      const payload = await readJson<{ accounts?: unknown[] }>(response);
+      setAliyunAccountCount(payload.accounts?.length ?? 0);
+    } catch {
+      // 計數失敗不影響其他分頁
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     async function init() {
       await loadData();
       if (cancelled) return;
       await loadOciData();
+      if (cancelled) return;
+      await loadAliyunCount();
     }
     void init();
     return () => {
       cancelled = true;
     };
-  }, [loadData, loadOciData]);
+  }, [loadData, loadOciData, loadAliyunCount]);
 
   // ─── AWS 操作 ─────────────────────────────────────────────
   async function refreshRegionCache(account: AwsAccount) {
@@ -584,7 +598,7 @@ export default function AccountsPage() {
     <div className="flex w-full flex-col gap-6">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">帳號管理</h2>
-        <p className="text-sm text-muted">管理 D1 中的多雲 API 憑證（金鑰密文加密儲存，安全隔離）</p>
+        <p className="text-sm text-muted">管理本機資料庫中的多雲 API 憑證（金鑰密文加密儲存，安全隔離）</p>
       </div>
 
       {/* 平台切換分頁 */}
@@ -667,7 +681,7 @@ export default function AccountsPage() {
                     </div>
                     <p className="text-xs text-muted">
                       最近驗證：{account.lastVerifiedAt
-                        ? new Date(account.lastVerifiedAt).toLocaleString("zh-TW")
+                        ? formatOperationTime(account.lastVerifiedAt, true)
                         : "尚未驗證"}
                     </p>
                     {(() => {
@@ -766,7 +780,7 @@ export default function AccountsPage() {
                     </p>
                     <p className="text-xs text-muted">
                       最近驗證：{account.lastVerifiedAt
-                        ? new Date(account.lastVerifiedAt).toLocaleString("zh-TW")
+                        ? formatOperationTime(account.lastVerifiedAt, true)
                         : "尚未驗證"}
                     </p>
                     <div className="flex justify-end gap-1 border-t pt-3">
@@ -808,7 +822,7 @@ export default function AccountsPage() {
               </Modal.Header>
               <Modal.Body>
                 <p className="text-sm text-muted">
-                  Secret 僅會加密寫入 D1，既有 Secret 不會讀回瀏覽器。
+                  Secret 僅會加密寫入本機資料庫，既有 Secret 不會讀回瀏覽器。
                 </p>
                 <div className="grid gap-4 py-2">
                   <div className="grid gap-2">
@@ -986,7 +1000,7 @@ export default function AccountsPage() {
               </Modal.Header>
               <Modal.Body className="min-w-0 overflow-x-hidden">
                 <p className="text-sm text-muted">
-                  於 OCI 主控台「User Settings → API Keys」產生 API Key；PEM 私鑰僅會加密寫入 D1，
+                  於 OCI 主控台「User Settings → API Keys」產生 API Key；PEM 私鑰僅會加密寫入本機資料庫，
                   不會讀回瀏覽器。
                 </p>
                 {/* ~/.oci/config 貼上快速填入 */}

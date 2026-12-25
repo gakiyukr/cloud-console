@@ -163,7 +163,7 @@ export default function DDnsPage() {
         </div>
       </div>
 
-      <Card><Card.Content className="p-4">
+      <Card className="min-w-0"><Card.Content className="p-4">
         <h2 className="mb-3 text-base font-semibold">域名（{domains.length}）</h2>
         {domains.length > 0 ? (
           <div className="overflow-x-auto">
@@ -187,10 +187,10 @@ export default function DDnsPage() {
         ) : <p className="text-sm text-default-500">尚未新增域名。</p>}
       </Card.Content></Card>
 
-      <Card><Card.Content className="p-4">
+      <Card className="min-w-0"><Card.Content className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">綁定（{bindings.length}）</h2>
-          <Button size="sm" onPress={() => { setBindingForm({ domainId: '', machineId: '', prefix: '' }); setBindingOpen(true) }}>
+          <Button size="sm" isDisabled={domains.length === 0 || machines.length === 0} onPress={() => { setBindingForm({ domainId: '', machineId: '', prefix: '' }); setBindingOpen(true) }}>
             <Plus size={16} /> 新增綁定
           </Button>
         </div>
@@ -206,7 +206,7 @@ export default function DDnsPage() {
                     <td className="max-w-[220px] truncate text-xs" title={binding.machineInstanceId}>{binding.machineInstanceId}</td>
                     <td className="py-2"><div className="flex gap-1">
                       <Button size="sm" variant="secondary" onPress={() => syncBinding(binding)}>同步</Button>
-                      <Button size="sm" variant="danger" onPress={() => removeBinding(binding)}><Trash2 size={14} /></Button>
+                      <Button size="sm" variant="danger" aria-label="移除綁定" onPress={() => removeBinding(binding)}><Trash2 size={14} /></Button>
                     </div></td>
                   </tr>
                 ))}

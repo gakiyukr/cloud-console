@@ -23,6 +23,7 @@ import { Card } from "@heroui/react/card";
 import { Chip } from "@/components/chip";
 import { apiFetch, readJson } from "@/lib/api-client";
 import { copyToClipboard, stateBadgeVariant, stateLabel } from "@/lib/machine-display";
+import { actionLabel, formatOperationTime } from "@/lib/operation-log";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { regionLabel } from "@/lib/regions";
 import { aliyunRegionLabel } from "@/lib/aliyun-regions";
@@ -67,6 +68,7 @@ interface LogEntry {
   region?: string | null
   ociAccountId?: number | null
   awsAccountId?: number | null
+  aliyunAccountId?: number | null
   detail?: string | null
 }
 
@@ -252,7 +254,7 @@ export default function DashboardPage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Cloud Console 總覽</h2>
           <p className="text-sm text-muted">
-            跨 AWS 與 Oracle Cloud (OCI) 基礎設施統一管理、資源監控與快捷部署
+            跨 AWS、Oracle Cloud (OCI) 與阿里雲基礎設施統一管理、資源監控與快捷部署
           </p>
         </div>
         <Button
@@ -563,22 +565,19 @@ export default function DashboardPage() {
                             )}
                             <div className="truncate">
                               <span className="font-medium text-foreground">
-                                {log.action}
+                                {actionLabel(log.action)}
                               </span>
                               <span className="ml-2 text-muted truncate">
-                                {log.displayName || log.instanceId || (log.region ? (log.ociAccountId ? ociRegionLabel(log.region) : log.awsAccountId ? regionLabel(log.region) : aliyunRegionLabel(log.region)) : "—")}
+                                {log.displayName || log.instanceId || (log.region ? (log.aliyunAccountId ? aliyunRegionLabel(log.region) : log.ociAccountId ? ociRegionLabel(log.region) : regionLabel(log.region)) : "—")}
                               </span>
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-3">
                             <span className="text-muted">
-                              {new Date(log.createdAt).toLocaleTimeString("zh-TW", {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                              {formatOperationTime(log.createdAt)}
                             </span>
-                            <Chip variant={isSuccess ? "secondary" : "default"} size="sm">
-                              {log.status}
+                            <Chip variant={isSuccess ? "primary" : "soft"} size="sm">
+                              {isSuccess ? "成功" : "失敗"}
                             </Chip>
                           </div>
                         </div>

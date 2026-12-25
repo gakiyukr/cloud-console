@@ -589,16 +589,16 @@ export default function SettingsPage() {
         ) : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {keys.map(key => (
-              <Card key={key.id}>
+              <Card key={key.id} className="min-w-0">
                 <Card.Content className="grid gap-3 p-6">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h4 className="text-base font-semibold">{key.label}</h4>
                       <p className="truncate font-mono text-xs text-muted">{key.publicKey}</p>
                     </div>
                     <Chip variant="secondary">{sshKeyTypeLabel(key.publicKey)}</Chip>
                   </div>
-                  <div className="flex flex-col gap-1 text-xs text-muted">
+                  <div className="flex min-w-0 flex-col gap-1 text-xs text-muted">
                     {keyComment(key.publicKey) ? <span>備註：{keyComment(key.publicKey)}</span> : null}
                     <span>加入時間：{formatCreatedAt(key.createdAt)}</span>
                   </div>
@@ -630,7 +630,7 @@ export default function SettingsPage() {
           </Button>
         </div>
 
-        <Card>
+        <Card className="min-w-0">
           <Card.Content className="grid gap-4 p-6">
             <p className="text-sm text-muted">
               先新增域名（各自 Cloudflare API Token），再以「前綴 → 機器」綁定主機名。
@@ -648,9 +648,9 @@ export default function SettingsPage() {
             ) : (
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 {ddnsDomains.map(domain => (
-                  <Card key={domain.id}>
+                  <Card key={domain.id} className="min-w-0">
                     <Card.Content className="grid gap-2 p-5">
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h4 className="truncate text-base font-semibold">{domain.zoneName}</h4>
                           <p className="text-xs text-muted">Token ····{domain.tokenHint}</p>
@@ -678,11 +678,15 @@ export default function SettingsPage() {
           </Card.Content>
         </Card>
 
-        <Card>
+        <Card className="min-w-0">
           <Card.Content className="grid gap-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-base font-semibold">前綴綁定</h4>
-              <Button size="sm" onPress={() => { setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" }); setDdnsBindingOpen(true); }}>
+              <Button
+                size="sm"
+                isDisabled={ddnsDomains.length === 0 || ddnsMachines.length === 0}
+                onPress={() => { setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" }); setDdnsBindingOpen(true); }}
+              >
                 <Plus aria-hidden size={16} />
                 新增綁定
               </Button>
@@ -742,7 +746,7 @@ export default function SettingsPage() {
             {captchaGlobalEnabled ? "已啟用" : "未啟用"}
           </Chip>
         </div>
-        <Card>
+        <Card className="min-w-0">
           <Card.Content className="grid gap-4 p-6">
             <p className="text-sm text-muted">
               啟用後分享頁訪客須通過人機驗證才能換 IP。支援同時配置 Cap、Cloudflare Turnstile 與 hCaptcha 作為備援；若訪客端某服務異常，可於彈窗一鍵切換渠道。
@@ -940,7 +944,7 @@ export default function SettingsPage() {
           </Button>
         </div>
 
-        <Card>
+        <Card className="min-w-0">
           <Card.Content className="grid gap-4 p-6">
             <p className="text-sm text-muted">
               建立代理節點後，可到「帳號管理」為個別 AWS／OCI 帳號綁定出口代理——該帳號的所有 API
@@ -1067,9 +1071,9 @@ export default function SettingsPage() {
             ) : (
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 {proxies.map(item => (
-                  <Card key={item.id}>
+                  <Card key={item.id} className="min-w-0">
                     <Card.Content className="grid gap-3 p-6">
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h4 className="truncate text-base font-semibold">{item.name}</h4>
                           <p className="truncate font-mono text-xs text-muted">
@@ -1078,7 +1082,7 @@ export default function SettingsPage() {
                         </div>
                         <Chip variant="secondary" size="sm">{item.protocol.toUpperCase()}</Chip>
                       </div>
-                      <div className="flex flex-col gap-1 text-xs text-muted">
+                      <div className="flex min-w-0 flex-col gap-1 text-xs text-muted">
                         <span>帳號：{item.username || "（無驗證）"}</span>
                         <span>密碼：{item.passwordHint ? `····${item.passwordHint}` : "（未設）"}</span>
                       </div>
@@ -1153,7 +1157,7 @@ export default function SettingsPage() {
       >
         <div className="grid gap-4">
           <p className="text-sm text-muted">
-            金鑰儲存於 D1 並可在部署時重複選用；部署後以 root 登入且停用密碼認證。
+            金鑰儲存於本機資料庫並可在部署時重複選用；部署後以 root 登入且停用密碼認證。
           </p>
           <div className="grid gap-2">
             <label htmlFor="ssh-key-label" className="text-sm font-medium">名稱</label>

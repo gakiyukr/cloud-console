@@ -14,6 +14,7 @@ import { CustomSelect } from "@/components/ui/select";
 import { regionLabel } from "@/lib/regions";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { aliyunRegionLabel } from "@/lib/aliyun-regions";
+import { ACTION_LABELS, formatOperationTime } from "@/lib/operation-log";
 
 type Platform = "aws" | "oci" | "aliyun"
 
@@ -43,38 +44,11 @@ const PLATFORM_LABELS: Record<Platform, string> = {
   aliyun: "阿里雲",
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  start: "啟動執行個體",
-  stop: "停止執行個體",
-  reboot: "重啟執行個體",
-  terminate: "終止執行個體",
-  schedule_start: "排程開機",
-  schedule_stop: "排程關機",
-  "reboot-ip": "更換公網 IP",
-  "open-firewall": "開防火牆",
-  "update-firewall": "更新防火牆規則",
-  "enable-ipv6": "開通 IPv6",
-  machine_remove: "自清單移除機器",
-  init_zone: "初始化 WL Zone",
-  deploy_wavelength: "部署 Wavelength EC2",
-  deploy_regional: "部署一般 EC2",
-  deploy_forwarder: "部署 SSH forwarder",
-  deploy_lightsail: "部署 Lightsail 執行個體",
-  share_link_create: "建立分享連結",
-  share_link_delete: "刪除分享連結",
-  share_setting_update: "更新分享設定",
-  "share-reboot-ip": "訪客更換公網 IP",
-  enable_region: "開通 Region",
-};
-
-
 // D1 datetime('now') 為 UTC 且無時區標記，補成 ISO 格式再轉本地時間；
 // 直接 new Date() 會把「YYYY-MM-DD HH:MM:SS」當本地時間（UTC+8 少 8 小時），
 // Safari 更會解析失敗顯示 Invalid Date。
 function formatCreatedAt(value: string) {
-  if (!value) return "—";
-  const date = new Date(`${value.replace(" ", "T")}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-TW");
+  return formatOperationTime(value, true)
 }
 
 // detail 多為 JSON 字串，能解析就美化顯示

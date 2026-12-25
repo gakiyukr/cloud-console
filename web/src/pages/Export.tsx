@@ -60,7 +60,7 @@ export default function ExportPage() {
           <Download size={20} /> 匯出 JSON
         </h1>
         <p className="mt-1 text-sm text-default-500">
-          將 D1 內的帳號、機器、日誌與憑證匯出，供 Go 版 Cloud Console 匯入。
+          將資料庫內的帳號、機器、日誌與憑證匯出，供 Go 版 Cloud Console 匯入。
         </p>
       </div>
 

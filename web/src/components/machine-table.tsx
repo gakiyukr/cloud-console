@@ -4,10 +4,10 @@
 // Lightsail 另提供「開防火牆」（一鍵全開），EC2 的規則管理在 Security Group 頁；
 // Wavelength 只存在於 EC2。電源操作、IPv6、防火牆、換 IP、終止的確認流程由
 // 頁面持有（各平台頁面需要自己的對話框文案），本元件只負責呈現與觸發回呼。
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Chip } from "@/components/chip";
 import { regionLabel } from "@/lib/regions";
-import { Button } from "@heroui/react/button";
+import { Dropdown } from "@heroui/react/dropdown";
 import { Table } from "@/components/table-lazy";
 import { NoSsr } from "@/components/no-ssr";
 import { copyToClipboard, stateBadgeVariant, stateLabel } from "@/lib/machine-display";
@@ -90,12 +90,42 @@ export function MachineTable({
   // 一鍵開全部防火牆與規則管理僅 Lightsail；EC2 規則在 /security-groups。
   const showFirewall = platform === "lightsail" && Boolean(actions.onOpenFirewall);
   const showManageFirewall = platform === "lightsail" && Boolean(actions.onManageFirewall);
-  const actionsWidthClass = showFirewall
-    ? (showManageFirewall ? "w-[680px]" : "w-[600px]")
-    : "w-[510px]";
-  const tableMinWidthClass = showFirewall
-    ? (showManageFirewall ? "min-w-[2170px]" : "min-w-[2090px]")
-    : "min-w-[2000px]";
+  const actionsWidthClass = "w-[90px]";
+  const actionsCellClass = `${actionsWidthClass} sticky right-0 z-10 bg-[var(--surface)]`;
+  const actionsHeaderClass = "sticky right-0 z-20 bg-[var(--default)]";
+  const tableMinWidthClass = "min-w-[1580px]";
+
+  function handleAction(key: string, machine: MachineRow) {
+    switch (key) {
+      case "refresh":
+        onRefresh();
+        break;
+      case "start":
+        actions.onStart(machine);
+        break;
+      case "stop":
+        actions.onStop(machine);
+        break;
+      case "reboot":
+        actions.onReboot(machine);
+        break;
+      case "reboot-ip":
+        actions.onRebootIp?.(machine);
+        break;
+      case "ipv6":
+        actions.onIpv6?.(machine);
+        break;
+      case "firewall":
+        actions.onOpenFirewall?.(machine);
+        break;
+      case "rules":
+        actions.onManageFirewall?.(machine);
+        break;
+      case "terminate":
+        actions.onTerminate(machine);
+        break;
+    }
+  }
 
   if (loading) {
     return (
@@ -120,15 +150,15 @@ export function MachineTable({
               由 ScrollContainer 橫向捲動。 */}
           <Table.Content aria-label="機器清單" className={`${tableMinWidthClass} table-fixed`}>
             <Table.Header>
-              <Table.Column isRowHeader className="w-[300px]">名稱</Table.Column>
-              <Table.Column className="w-[130px]">地區</Table.Column>
+              <Table.Column isRowHeader className="w-[280px]">名稱</Table.Column>
+              <Table.Column className="w-[160px]">地區</Table.Column>
               <Table.Column className="w-[160px]">AWS 帳號</Table.Column>
               <Table.Column className="w-[100px]">狀態</Table.Column>
               <Table.Column className="w-[130px]">公網 IP</Table.Column>
               {showIpv6Column ? <Table.Column className="w-[190px]">IPv6</Table.Column> : null}
               <Table.Column className="w-[250px]">DNS</Table.Column>
               <Table.Column className="w-[220px]">DDNS</Table.Column>
-              <Table.Column className={actionsWidthClass}>操作</Table.Column>
+              <Table.Column className={actionsHeaderClass}>操作</Table.Column>
             </Table.Header>
             <Table.Body>
               {machines.map(machine => (
@@ -146,8 +176,8 @@ export function MachineTable({
                       {machine.name || "—"}
                     </div>
                   </Table.Cell>
-                  <Table.Cell>
-                    <span className="whitespace-nowrap font-mono text-xs">{regionLabel(machine.region)}</span>
+                  <Table.Cell className="overflow-hidden">
+                    <span className="block truncate font-mono text-xs" title={regionLabel(machine.region)}>{regionLabel(machine.region)}</span>
                   </Table.Cell>
                   <Table.Cell>
                     <span
@@ -195,94 +225,43 @@ export function MachineTable({
                       <span className="text-muted">—</span>
                     )}
                   </Table.Cell>
-                  <Table.Cell>
-                    <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                      <Button
-                        variant="ghost"
-                        aria-label="重新整理狀態"
+                  <Table.Cell className={actionsCellClass}>
+                    <Dropdown.Root>
+                      <Dropdown.Trigger
                         isDisabled={refreshing || actionPendingId !== null}
-                        onPress={onRefresh}
+                        className="inline-flex h-8 items-center justify-center rounded-md border border-divider bg-default px-3 text-xs font-medium text-default-foreground hover:bg-default/80"
                       >
-                        <RefreshCw aria-hidden size={16} />
-                      </Button>
-                      {machine.state !== "running" ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          isDisabled={actionPendingId === machine.id}
-                          onPress={() => actions.onStart(machine)}
-                        >
-                          啟動
-                        </Button>
-                      ) : (
-                        <>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            isDisabled={actionPendingId === machine.id}
-                            onPress={() => actions.onReboot(machine)}
-                          >
-                            重啟
-                          </Button>
-                          {showRebootIp ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isDisabled={actionPendingId !== null || busyPending}
-                              onPress={() => actions.onRebootIp?.(machine)}
-                            >
-                              更換 IP
-                            </Button>
-                          ) : null}
-                          {showIpv6 && !machine.isWavelength ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isDisabled={actionPendingId !== null || busyPending}
-                              onPress={() => actions.onIpv6?.(machine)}
-                            >
-                              IPv6
-                            </Button>
-                          ) : null}
-                          {showFirewall ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isDisabled={actionPendingId !== null || busyPending}
-                              onPress={() => actions.onOpenFirewall?.(machine)}
-                            >
-                              開防火牆
-                            </Button>
-                          ) : null}
-                          {showManageFirewall ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isDisabled={actionPendingId !== null || busyPending}
-                              onPress={() => actions.onManageFirewall?.(machine)}
-                            >
-                              規則
-                            </Button>
-                          ) : null}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            isDisabled={actionPendingId === machine.id}
-                            onPress={() => actions.onStop(machine)}
-                          >
-                            關閉
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        isDisabled={actionPendingId === machine.id}
-                        onPress={() => actions.onTerminate(machine)}
-                      >
-                        終止
-                      </Button>
-                    </div>
+                        操作
+                      </Dropdown.Trigger>
+                      <Dropdown.Popover>
+                        <Dropdown.Menu onAction={key => handleAction(String(key), machine)}>
+                          <Dropdown.Item id="refresh" isDisabled={refreshing}>重新整理狀態</Dropdown.Item>
+                          {machine.state !== "running" ? (
+                            <Dropdown.Item id="start" isDisabled={actionPendingId === machine.id}>啟動</Dropdown.Item>
+                          ) : (
+                            <>
+                              <Dropdown.Item id="reboot" isDisabled={actionPendingId === machine.id}>重啟</Dropdown.Item>
+                              {showRebootIp ? (
+                                <Dropdown.Item id="reboot-ip" isDisabled={actionPendingId !== null || busyPending}>更換 IP</Dropdown.Item>
+                              ) : null}
+                              {showIpv6 && !machine.isWavelength ? (
+                                <Dropdown.Item id="ipv6" isDisabled={actionPendingId !== null || busyPending}>IPv6</Dropdown.Item>
+                              ) : null}
+                              {showFirewall ? (
+                                <Dropdown.Item id="firewall" isDisabled={actionPendingId !== null || busyPending}>開防火牆</Dropdown.Item>
+                              ) : null}
+                              {showManageFirewall ? (
+                                <Dropdown.Item id="rules" isDisabled={actionPendingId !== null || busyPending}>防火牆規則</Dropdown.Item>
+                              ) : null}
+                              <Dropdown.Item id="stop" isDisabled={actionPendingId === machine.id}>關閉</Dropdown.Item>
+                            </>
+                          )}
+                          <Dropdown.Item id="terminate" isDisabled={actionPendingId === machine.id} className="text-danger">
+                            終止
+                          </Dropdown.Item>
+                        </Dropdown.Menu>
+                      </Dropdown.Popover>
+                    </Dropdown.Root>
                   </Table.Cell>
                 </Table.Row>
               ))}

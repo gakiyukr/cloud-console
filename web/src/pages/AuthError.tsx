@@ -70,7 +70,7 @@ function AuthErrorContent() {
           {[
             { title: "EC2 電源管理", detail: "機器總覽即時狀態，一鍵啟動／關閉受管執行個體" },
             { title: "Wavelength 部署", detail: "初始化 Zone 資源，部署 WL EC2 與 SSH forwarder" },
-            { title: "憑證集中保管", detail: "AWS 帳號金鑰加密存放於 D1，部署時自動套用" },
+            { title: "憑證集中保管", detail: "AWS 帳號金鑰加密存放於伺服器資料庫，部署時自動套用" },
           ].map(item => (
             <div key={item.title} className="flex gap-3">
               <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-white/50" />

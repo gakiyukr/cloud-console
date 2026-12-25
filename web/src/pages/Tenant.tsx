@@ -15,6 +15,7 @@ import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { truncateOcid } from "@/lib/ocid";
 import { ociRegionLabel } from "@/lib/oci-regions";
+import { formatOperationDate } from "@/lib/operation-log";
 import { CustomSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -477,8 +478,8 @@ export default function TenantPage() {
                         <Chip variant={user.state === "ACTIVE" ? "primary" : "secondary"}>{user.state || "—"}</Chip>
                       </Table.Cell>
                       <Table.Cell className="text-xs">{user.isMfaActivated ? "已啟用" : "未啟用"}</Table.Cell>
-                      <Table.Cell className="text-xs">{user.timeCreated ? user.timeCreated.slice(0, 10) : "—"}</Table.Cell>
-                      <Table.Cell className="text-xs">{user.lastLogin ? user.lastLogin.slice(0, 10) : "—"}</Table.Cell>
+                      <Table.Cell className="text-xs">{user.timeCreated ? formatOperationDate(user.timeCreated) : "—"}</Table.Cell>
+                      <Table.Cell className="text-xs">{user.lastLogin ? formatOperationDate(user.lastLogin) : "—"}</Table.Cell>
                       <Table.Cell>
                         <div className="flex flex-nowrap items-center gap-1">
                           <Button

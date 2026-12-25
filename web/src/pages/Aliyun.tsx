@@ -98,6 +98,20 @@ function levelClass(level?: string | null): string {
   }
 }
 
+const ALIYUN_STATUS_LABELS: Record<string, string> = {
+  Running: '執行中',
+  Stopped: '已停止',
+  Starting: '啟動中',
+  Stopping: '停止中',
+  Pending: '建立中',
+  Reboot: '重啟中',
+  Unknown: '未知',
+}
+
+function aliyunStatusLabel(status?: string | null): string {
+  return status ? (ALIYUN_STATUS_LABELS[status] || status) : ''
+}
+
 function ModalShell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -335,10 +349,10 @@ export default function AliyunPage() {
   return (
     <div className="grid gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> 阿里雲守護</h1>
-          <p className="mt-1 text-sm text-default-500">
-            CDT 流量保活與止損；守護資料位於 <code>{status?.guard_home}</code>
+          <p className="mt-1 break-all text-sm text-default-500">
+            CDT 流量保活與止損；守護資料位於 <code className="break-all">{status?.guard_home}</code>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -380,7 +394,7 @@ export default function AliyunPage() {
         </Card.Content></Card>
       </div>
 
-      <Card>
+      <Card className="min-w-0">
         <Card.Header className="flex items-center justify-between p-4">
           <Card.Title className="text-base">受管實例</Card.Title>
           <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => load().catch(error => toastDanger(String(error)))}>
@@ -407,7 +421,7 @@ export default function AliyunPage() {
                   </td>
                   <td className="p-3">{aliyunRegionLabel(item.region)}</td>
                   <td className="p-3">
-                    <span className={levelClass(item.level)}>{item.status || (item.paused ? '已暫停' : '未知')}</span>
+                    <span className={levelClass(item.level)}>{aliyunStatusLabel(item.status) || (item.paused ? '已暫停' : '未知')}</span>
                   </td>
                   <td className="p-3">
                     {typeof item.traffic_gb === 'number' ? item.traffic_gb.toFixed(2) : '-'} / {item.limit_gb.toFixed(2)} GB
@@ -425,7 +439,7 @@ export default function AliyunPage() {
                     <div className="flex flex-wrap justify-end gap-1">
                       <Button size="sm" variant="secondary" isDisabled={busy !== null || item.paused} onPress={() => power(item, 'start')}>開機</Button>
                       <Button size="sm" variant="secondary" isDisabled={busy !== null || item.paused} onPress={() => power(item, 'stop')}>關機</Button>
-                      <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => setForm(formFromInstance(item))}><Pencil size={14} /></Button>
+                      <Button size="sm" variant="ghost" aria-label="編輯守護實例" isDisabled={busy !== null} onPress={() => setForm(formFromInstance(item))}><Pencil size={14} /></Button>
                       <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => setSchedule({
                         index: item.index, name: item.name, enabled: item.schedule_enabled,
                         start_time: item.schedule_start_time, stop_time: item.schedule_stop_time,
@@ -434,7 +448,7 @@ export default function AliyunPage() {
                       <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => togglePause(item)}>
                         {item.paused ? '恢復' : '暫停'}
                       </Button>
-                      <Button size="sm" variant="danger" isDisabled={busy !== null} onPress={() => remove(item)}><Trash2 size={14} /></Button>
+                      <Button size="sm" variant="danger" aria-label="移除守護實例" isDisabled={busy !== null} onPress={() => remove(item)}><Trash2 size={14} /></Button>
                     </div>
                   </td>
                 </tr>
