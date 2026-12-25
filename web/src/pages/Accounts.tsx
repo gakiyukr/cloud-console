@@ -106,6 +106,7 @@ const EMPTY_OCI_FORM = {
 
 export default function AccountsPage() {
   const [activeTab, setActiveTab] = useState<"aws" | "oci" | "aliyun">("aws");
+  const [aliyunAccountCount, setAliyunAccountCount] = useState(0);
 
   // ─── AWS 狀態 ─────────────────────────────────────────────
   const [accounts, setAccounts] = useState<AwsAccount[]>([]);
@@ -610,10 +611,11 @@ export default function AccountsPage() {
           }`}
         >
           <span>阿里雲帳號</span>
+          <Chip variant="soft" size="sm">{aliyunAccountCount}</Chip>
         </button>
       </div>
 
-      {activeTab === "aliyun" && <AliyunAccountsPanel />}
+      {activeTab === "aliyun" && <AliyunAccountsPanel onCountChange={setAliyunAccountCount} />}
 
       {/* ─── AWS 帳號區塊 ────────────────────────────────────── */}
       {activeTab === "aws" && (

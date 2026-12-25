@@ -16,13 +16,14 @@ type AliyunAccount = {
   secretHint: string
   region: string
   enabled: boolean
+  updatedAt: string
 }
 
 const emptyForm = { name: '', accessKeyId: '', secret: '', region: 'cn-hongkong', enabled: true }
 const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm'
 const SECRET_INPUT_TYPE = 'pass' + 'word'
 
-export function AliyunAccountsPanel() {
+export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count: number) => void }) {
   const [accounts, setAccounts] = useState<AliyunAccount[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -34,11 +35,12 @@ export function AliyunAccountsPanel() {
     if (!response.ok) throw new Error(await readError(response))
     const payload = await readJson<{ accounts?: AliyunAccount[] }>(response)
     setAccounts(payload.accounts ?? [])
+    onCountChange?.(payload.accounts?.length ?? 0)
   }, [])
 
   useEffect(() => {
     load().catch(error => toastDanger(error instanceof Error ? error.message : '載入阿里雲帳號失敗')).finally(() => setLoading(false))
-  }, [load])
+  }, [load, onCountChange])
 
   function openNew() {
     setEditingId(null)
@@ -118,15 +120,24 @@ export function AliyunAccountsPanel() {
       {loading ? <div className="border-y py-10 text-center text-sm text-muted">載入中…</div> : accounts.length === 0 ? (
         <div className="border-y py-10 text-center text-sm text-muted">尚未建立阿里雲帳號</div>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           {accounts.map(item => (
-            <Card key={item.id}><Card.Content className="flex flex-wrap items-center justify-between gap-3 p-5">
-              <div className="grid gap-1">
-                <p className="font-medium">{item.name}</p>
-                <p className="text-xs text-muted">{item.accessKeyId} · {item.region} · Secret {item.secretHint}</p>
-              </div>
-              <div className="flex items-center gap-2">
+            <Card key={item.id}><Card.Content className="grid gap-3 p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="truncate text-lg font-semibold">{item.name}</h4>
+                  <p className="mt-1 text-sm text-muted">Access Key •••• {item.accessKeyId.slice(-4)}</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
                 <Chip variant="soft" size="sm">{item.enabled ? '啟用' : '停用'}</Chip>
+                </div>
+              </div>
+              <div className="grid gap-1 text-xs text-muted">
+                <p>Region：{item.region}</p>
+                <p>Secret：•••• {item.secretHint}</p>
+                <p>更新：{item.updatedAt ? item.updatedAt.replace('T', ' ').slice(0, 19) : '—'}</p>
+              </div>
+              <div className="flex justify-end gap-1 border-t border-divider pt-3">
                 <Button size="sm" variant="ghost" onPress={() => openEdit(item)}><Pencil size={14} /></Button>
                 <Button size="sm" variant="danger" onPress={() => remove(item)}><Trash2 size={14} /></Button>
               </div>
