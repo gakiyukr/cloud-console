@@ -626,7 +626,8 @@ export default function NetworkPage() {
                         </div>
 
                         {ruleFormListId === list.id ? (
-                          <div className="mb-3 grid gap-3 rounded-md border border-divider bg-surface-secondary/40 p-3">
+                          <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4" role="dialog" aria-modal="true">
+                            <div className="grid max-h-[85vh] w-full max-w-2xl gap-3 overflow-y-auto rounded-xl border border-divider bg-white p-4 shadow-xl dark:bg-zinc-900">
                             <div className="grid gap-3 md:grid-cols-2">
                               <div className="grid gap-1">
                                 <CustomSelect
@@ -729,6 +730,7 @@ export default function NetworkPage() {
                               <Button size="sm" variant="primary" isDisabled={savingRule} onPress={() => void submitAddRule()}>
                                 {savingRule ? "儲存中…" : editingRuleKey === null ? "新增規則" : "儲存變更"}
                               </Button>
+                            </div>
                             </div>
                           </div>
                         ) : null}

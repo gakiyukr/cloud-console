@@ -757,67 +757,78 @@ export default function SecurityGroupsPage() {
       </Card>
 
       {ruleDraft && currentRuleGroup ? (
-        <Card>
-          <Card.Header>
-            <Card.Title>{ruleDraft.ruleId ? "編輯" : "新增"}{ruleDraft.direction === "ingress" ? "入站" : "出站"}規則 · {currentRuleGroup.name}</Card.Title>
-          </Card.Header>
-          <Card.Content className="grid gap-3 p-4">
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="grid gap-1">
-                <Label htmlFor="sg-rule-protocol">協定</Label>
-                <CustomSelect id="sg-rule-protocol" value={ruleDraft.protocol} options={[
-                  { value: "tcp", label: "TCP" }, { value: "udp", label: "UDP" },
-                  { value: "icmp", label: "ICMP" }, { value: "icmpv6", label: "ICMPv6" },
-                  { value: "-1", label: "全部協定" }, { value: "custom", label: "IANA 協定號" },
-                ]} onChange={value => setRuleDraft(prev => prev ? { ...prev, protocol: value } : prev)} />
-              </div>
-              {ruleDraft.protocol === "custom" ? (
-                <div className="grid gap-1">
-                  <Label htmlFor="sg-rule-custom-protocol">協定號碼（0–255）</Label>
-                  <Input id="sg-rule-custom-protocol" type="number" min={0} max={255} value={ruleDraft.customProtocol} onChange={event => setRuleDraft(prev => prev ? { ...prev, customProtocol: event.target.value } : prev)} />
-                </div>
-              ) : null}
-              <div className="grid gap-1">
-                <Label htmlFor="sg-rule-target-type">{ruleDraft.direction === "ingress" ? "來源類型" : "目標類型"}</Label>
-                <CustomSelect id="sg-rule-target-type" value={ruleDraft.targetType} disabled={ruleDraft.ruleId !== null} options={[
-                  { value: "ipv4", label: "IPv4 CIDR" }, { value: "ipv6", label: "IPv6 CIDR" },
-                  { value: "prefix-list", label: "Managed Prefix List" }, { value: "security-group", label: "Security Group" },
-                ]} onChange={value => setRuleDraft(prev => prev ? { ...prev, targetType: value as TargetType } : prev)} />
-                {ruleDraft.ruleId ? <p className="text-xs text-muted">AWS 不允許修改規則的來源／目標類型；如需更換類型，請刪除後新增。</p> : null}
-              </div>
-              <div className="grid gap-1">
-                <Label htmlFor="sg-rule-target">{ruleDraft.targetType === "ipv4" ? "IPv4 CIDR" : ruleDraft.targetType === "ipv6" ? "IPv6 CIDR" : ruleDraft.targetType === "prefix-list" ? "Prefix List ID" : "Security Group ID"}</Label>
-                <Input id="sg-rule-target" value={ruleDraft.target} placeholder={ruleDraft.targetType === "ipv4" ? "203.0.113.0/24" : ruleDraft.targetType === "ipv6" ? "2001:db8::/64" : ruleDraft.targetType === "prefix-list" ? "pl-..." : "sg-..."} onChange={event => setRuleDraft(prev => prev ? { ...prev, target: event.target.value } : prev)} />
-              </div>
-              {ruleDraft.targetType === "security-group" ? (
-                <div className="grid gap-1">
-                  <Label htmlFor="sg-rule-owner">來源帳號 ID（跨帳號選填）</Label>
-                  <Input id="sg-rule-owner" value={ruleDraft.ownerId} maxLength={12} placeholder="123456789012" onChange={event => setRuleDraft(prev => prev ? { ...prev, ownerId: event.target.value } : prev)} />
-                </div>
-              ) : null}
-              {usesPorts || usesIcmp ? (
-                <>
+        <div
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={event => { if (event.target === event.currentTarget) setRuleDraft(null) }}
+          onKeyDown={event => { if (event.key === "Escape") setRuleDraft(null) }}
+        >
+          <div className="w-full max-w-3xl">
+            <Card className="shadow-xl">
+              <Card.Header className="flex items-center justify-between gap-3">
+                <Card.Title>{ruleDraft.ruleId ? "編輯" : "新增"}{ruleDraft.direction === "ingress" ? "入站" : "出站"}規則 · {currentRuleGroup.name}</Card.Title>
+                <Button size="sm" variant="ghost" aria-label="關閉" onPress={() => setRuleDraft(null)}>關閉</Button>
+              </Card.Header>
+              <Card.Content className="grid max-h-[75vh] gap-3 overflow-y-auto p-4">
+                <div className="grid gap-3 md:grid-cols-3">
                   <div className="grid gap-1">
-                    <Label htmlFor="sg-rule-from">{usesIcmp ? "ICMP Type" : "起始埠"}</Label>
-                    <Input id="sg-rule-from" type="number" min={usesIcmp ? -1 : 0} max={usesIcmp ? 255 : 65535} value={ruleDraft.fromPort} placeholder={usesIcmp ? "-1" : "0"} onChange={event => setRuleDraft(prev => prev ? { ...prev, fromPort: event.target.value } : prev)} />
+                    <Label htmlFor="sg-rule-protocol">協定</Label>
+                    <CustomSelect id="sg-rule-protocol" value={ruleDraft.protocol} options={[
+                      { value: "tcp", label: "TCP" }, { value: "udp", label: "UDP" },
+                      { value: "icmp", label: "ICMP" }, { value: "icmpv6", label: "ICMPv6" },
+                      { value: "-1", label: "全部協定" }, { value: "custom", label: "IANA 協定號" },
+                    ]} onChange={value => setRuleDraft(prev => prev ? { ...prev, protocol: value } : prev)} />
+                  </div>
+                  {ruleDraft.protocol === "custom" ? (
+                    <div className="grid gap-1">
+                      <Label htmlFor="sg-rule-custom-protocol">協定號碼（0–255）</Label>
+                      <Input id="sg-rule-custom-protocol" type="number" min={0} max={255} value={ruleDraft.customProtocol} onChange={event => setRuleDraft(prev => prev ? { ...prev, customProtocol: event.target.value } : prev)} />
+                    </div>
+                  ) : null}
+                  <div className="grid gap-1">
+                    <Label htmlFor="sg-rule-target-type">{ruleDraft.direction === "ingress" ? "來源類型" : "目標類型"}</Label>
+                    <CustomSelect id="sg-rule-target-type" value={ruleDraft.targetType} disabled={ruleDraft.ruleId !== null} options={[
+                      { value: "ipv4", label: "IPv4 CIDR" }, { value: "ipv6", label: "IPv6 CIDR" },
+                      { value: "prefix-list", label: "Managed Prefix List" }, { value: "security-group", label: "Security Group" },
+                    ]} onChange={value => setRuleDraft(prev => prev ? { ...prev, targetType: value as TargetType } : prev)} />
+                    {ruleDraft.ruleId ? <p className="text-xs text-muted">AWS 不允許修改規則的來源／目標類型；如需更換類型，請刪除後新增。</p> : null}
                   </div>
                   <div className="grid gap-1">
-                    <Label htmlFor="sg-rule-to">{usesIcmp ? "ICMP Code" : "結束埠"}</Label>
-                    <Input id="sg-rule-to" type="number" min={usesIcmp ? -1 : 0} max={usesIcmp ? 255 : 65535} value={ruleDraft.toPort} placeholder={usesIcmp ? "-1" : "65535"} onChange={event => setRuleDraft(prev => prev ? { ...prev, toPort: event.target.value } : prev)} />
+                    <Label htmlFor="sg-rule-target">{ruleDraft.targetType === "ipv4" ? "IPv4 CIDR" : ruleDraft.targetType === "ipv6" ? "IPv6 CIDR" : ruleDraft.targetType === "prefix-list" ? "Prefix List ID" : "Security Group ID"}</Label>
+                    <Input id="sg-rule-target" value={ruleDraft.target} placeholder={ruleDraft.targetType === "ipv4" ? "203.0.113.0/24" : ruleDraft.targetType === "ipv6" ? "2001:db8::/64" : ruleDraft.targetType === "prefix-list" ? "pl-..." : "sg-..."} onChange={event => setRuleDraft(prev => prev ? { ...prev, target: event.target.value } : prev)} />
                   </div>
-                </>
-              ) : null}
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="sg-rule-description">描述（選填）</Label>
-              <Input id="sg-rule-description" value={ruleDraft.description} maxLength={255} onChange={event => setRuleDraft(prev => prev ? { ...prev, description: event.target.value } : prev)} />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="secondary" onPress={() => setRuleDraft(null)}>取消</Button>
-              <Button size="sm" variant="primary" isDisabled={savingRule || !effectiveProtocol(ruleDraft) || !ruleDraft.target.trim()} onPress={() => void submitRule()}>{savingRule ? "儲存中…" : "儲存規則"}</Button>
-            </div>
-          </Card.Content>
-        </Card>
+                  {ruleDraft.targetType === "security-group" ? (
+                    <div className="grid gap-1">
+                      <Label htmlFor="sg-rule-owner">來源帳號 ID（跨帳號選填）</Label>
+                      <Input id="sg-rule-owner" value={ruleDraft.ownerId} maxLength={12} placeholder="123456789012" onChange={event => setRuleDraft(prev => prev ? { ...prev, ownerId: event.target.value } : prev)} />
+                    </div>
+                  ) : null}
+                  {usesPorts || usesIcmp ? (
+                    <>
+                      <div className="grid gap-1">
+                        <Label htmlFor="sg-rule-from">{usesIcmp ? "ICMP Type" : "起始埠"}</Label>
+                        <Input id="sg-rule-from" type="number" min={usesIcmp ? -1 : 0} max={usesIcmp ? 255 : 65535} value={ruleDraft.fromPort} placeholder={usesIcmp ? "-1" : "0"} onChange={event => setRuleDraft(prev => prev ? { ...prev, fromPort: event.target.value } : prev)} />
+                      </div>
+                      <div className="grid gap-1">
+                        <Label htmlFor="sg-rule-to">{usesIcmp ? "ICMP Code" : "結束埠"}</Label>
+                        <Input id="sg-rule-to" type="number" min={usesIcmp ? -1 : 0} max={usesIcmp ? 255 : 65535} value={ruleDraft.toPort} placeholder={usesIcmp ? "-1" : "65535"} onChange={event => setRuleDraft(prev => prev ? { ...prev, toPort: event.target.value } : prev)} />
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+                <div className="grid gap-1">
+                  <Label htmlFor="sg-rule-description">描述（選填）</Label>
+                  <Input id="sg-rule-description" value={ruleDraft.description} maxLength={255} onChange={event => setRuleDraft(prev => prev ? { ...prev, description: event.target.value } : prev)} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" variant="secondary" onPress={() => setRuleDraft(null)}>取消</Button>
+                  <Button size="sm" variant="primary" isDisabled={savingRule || !effectiveProtocol(ruleDraft) || !ruleDraft.target.trim()} onPress={() => void submitRule()}>{savingRule ? "儲存中…" : "儲存規則"}</Button>
+                </div>
+              </Card.Content>
+            </Card>
+          </div>
+        </div>
       ) : null}
 
       <ConfirmDialog
