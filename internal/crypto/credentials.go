@@ -21,6 +21,8 @@ const (
 	DDNSTokenAAD = "aws-console-ddns-token:v1"
 	// CaptchaSecretAAD 與舊版人機驗證密鑰密文相容。
 	CaptchaSecretAAD = "aws-console-captcha-secret:v1"
+	// AliyunAAD 用於阿里雲 AccessKey Secret。
+	AliyunAAD = "aliyun-guard-credentials:v1"
 )
 
 // DecodeKey 解析 Base64 主金鑰，必須剛好 32 bytes。

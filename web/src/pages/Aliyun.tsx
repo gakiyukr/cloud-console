@@ -8,6 +8,7 @@ import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
 type GuardInstance = {
   index: number
   name: string
+  account_id?: number
   instance_id: string
   region: string
   paused: boolean
@@ -44,6 +45,7 @@ type GuardStatus = {
 
 type FormState = {
   index?: number
+  account_id: string
   name: string
   ak: string
   sk: string
@@ -68,14 +70,14 @@ type ScheduleState = {
 }
 
 const emptyForm = (): FormState => ({
-  name: '', ak: '', sk: '', region: 'cn-hongkong', instance_id: '', traffic_limit_gb: '100',
+  account_id: '', name: '', ak: '', sk: '', region: 'cn-hongkong', instance_id: '', traffic_limit_gb: '100',
   paused: false, actions_enabled: true, schedule_enabled: false,
   schedule_start_time: '08:00', schedule_stop_time: '23:00', schedule_timezone: 'Asia/Taipei',
 })
 
 function formFromInstance(item: GuardInstance): FormState {
   return {
-    index: item.index, name: item.name, ak: '', sk: '', region: item.region,
+    index: item.index, account_id: item.account_id ? String(item.account_id) : '', name: item.name, ak: '', sk: '', region: item.region,
     instance_id: item.instance_id, traffic_limit_gb: String(item.limit_gb),
     paused: item.paused, actions_enabled: item.actions_enabled,
     schedule_enabled: item.schedule_enabled,
@@ -121,6 +123,7 @@ const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent p
 
 export default function AliyunPage() {
   const [status, setStatus] = useState<GuardStatus | null>(null)
+  const [accounts, setAccounts] = useState<Array<{ id: number; name: string; region: string; enabled: boolean }>>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
@@ -136,6 +139,10 @@ export default function AliyunPage() {
 
   useEffect(() => {
     let cancelled = false
+    apiFetch('/api/aliyun-accounts')
+      .then(response => response.ok ? readJson<{ accounts?: Array<{ id: number; name: string; region: string; enabled: boolean }> }>(response) : null)
+      .then(payload => { if (!cancelled && payload) setAccounts(payload.accounts ?? []) })
+      .catch(() => undefined)
     load()
       .catch(error => { if (!cancelled) toastDanger(error instanceof Error ? error.message : '載入守護狀態失敗') })
       .finally(() => { if (!cancelled) setLoading(false) })
@@ -213,6 +220,7 @@ export default function AliyunPage() {
     setBusy('save')
     try {
       const body: Record<string, unknown> = {
+        aliyun_account_id: form.account_id ? Number(form.account_id) : undefined,
         name: form.name, region: form.region, instance_id: form.instance_id,
         traffic_limit_gb: Number(form.traffic_limit_gb), paused: form.paused,
         actions_enabled: form.actions_enabled,
@@ -221,8 +229,6 @@ export default function AliyunPage() {
         schedule_stop_time: form.schedule_stop_time,
         schedule_timezone: form.schedule_timezone,
       }
-      if (form.ak) body.ak = form.ak
-      if (form.sk) body.sk = form.sk
       const path = form.index === undefined ? '/api/guard/instances' : `/api/guard/instances/${form.index}`
       const response = await apiFetch(path, {
         method: form.index === undefined ? 'POST' : 'PUT',
@@ -317,7 +323,7 @@ export default function AliyunPage() {
           <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={runCycle}>
             {busy === 'run' ? <Loader2 className="animate-spin" size={16} /> : <Play size={16} />} 立即檢測
           </Button>
-          <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => setForm(emptyForm())}>
+          <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => setForm({ ...emptyForm(), account_id: accounts.find(account => account.enabled) ? String(accounts.find(account => account.enabled)!.id) : "" })}>
             <Plus size={16} /> 新增實例
           </Button>
           <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => setSettings({
@@ -419,12 +425,15 @@ export default function AliyunPage() {
       {form && (
         <ModalShell title={form.index === undefined ? '新增阿里雲實例' : `編輯 ${form.name}`} onClose={() => setForm(null)}>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="名稱"><input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
-            <Field label="Region"><input className={inputClass} value={form.region} onChange={e => setForm({ ...form, region: e.target.value })} /></Field>
+            <Field label="阿里雲帳號">
+              <select className={inputClass} value={form.account_id} onChange={e => setForm({ ...form, account_id: e.target.value })}>
+                <option value="">請選擇帳號</option>
+                {accounts.map(account => <option key={account.id} value={account.id}>{account.name}（{account.region}）</option>)}
+              </select>
+            </Field>
             <Field label="Instance ID"><input className={inputClass} value={form.instance_id} onChange={e => setForm({ ...form, instance_id: e.target.value })} /></Field>
+            <Field label="名稱（留空自動使用 Instance ID）"><input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
             <Field label="流量閾值 (GB)"><input className={inputClass} type="number" value={form.traffic_limit_gb} onChange={e => setForm({ ...form, traffic_limit_gb: e.target.value })} /></Field>
-            <Field label={`AccessKey ID${form.index !== undefined ? '（留空沿用）' : ''}`}><input className={inputClass} value={form.ak} onChange={e => setForm({ ...form, ak: e.target.value })} /></Field>
-            <Field label={`Secret${form.index !== undefined ? '（留空沿用）' : ''}`}><input className={inputClass} type="password" value={form.sk} onChange={e => setForm({ ...form, sk: e.target.value })} /></Field>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.actions_enabled} onChange={e => setForm({ ...form, actions_enabled: e.target.checked })} /> 允許自動開關機</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.paused} onChange={e => setForm({ ...form, paused: e.target.checked })} /> 暫停監控</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.schedule_enabled} onChange={e => setForm({ ...form, schedule_enabled: e.target.checked })} /> 啟用每日排程</label>

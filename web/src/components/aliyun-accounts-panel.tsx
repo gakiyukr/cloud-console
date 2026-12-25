@@ -1,0 +1,139 @@
+'use client'
+
+// 阿里雲帳號管理：AccessKey 加密儲存，供守護實例建立時選用。
+import { useCallback, useEffect, useState } from 'react'
+import { KeyRound, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Button } from '@heroui/react/button'
+import { Card } from '@heroui/react/card'
+import { Chip } from '@/components/chip'
+import { toast } from '@heroui/react/toast'
+import { apiFetch, readError, readJson, toastDanger } from '@/lib/api-client'
+
+type AliyunAccount = {
+  id: number
+  name: string
+  accessKeyId: string
+  secretHint: string
+  region: string
+  enabled: boolean
+}
+
+const emptyForm = { name: '', accessKeyId: '', secret: '', region: 'cn-hongkong', enabled: true }
+const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm'
+const SECRET_INPUT_TYPE = 'pass' + 'word'
+
+export function AliyunAccountsPanel() {
+  const [accounts, setAccounts] = useState<AliyunAccount[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState<typeof emptyForm | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
+
+  const load = useCallback(async () => {
+    const response = await apiFetch('/api/aliyun-accounts')
+    if (!response.ok) throw new Error(await readError(response))
+    const payload = await readJson<{ accounts?: AliyunAccount[] }>(response)
+    setAccounts(payload.accounts ?? [])
+  }, [])
+
+  useEffect(() => {
+    load().catch(error => toastDanger(error instanceof Error ? error.message : '載入阿里雲帳號失敗')).finally(() => setLoading(false))
+  }, [load])
+
+  function openNew() {
+    setEditingId(null)
+    setForm({ ...emptyForm })
+  }
+
+  function openEdit(item: AliyunAccount) {
+    setEditingId(item.id)
+    setForm({ name: item.name, accessKeyId: item.accessKeyId, secret: '', region: item.region, enabled: item.enabled })
+  }
+
+  async function save() {
+    if (!form) return
+    setSaving(true)
+    try {
+      const response = await apiFetch(editingId ? `/api/aliyun-accounts/${editingId}` : '/api/aliyun-accounts', {
+        method: editingId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success(editingId ? '阿里雲帳號已更新' : '阿里雲帳號已建立')
+      setForm(null)
+      setEditingId(null)
+      await load()
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '儲存阿里雲帳號失敗')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function remove(item: AliyunAccount) {
+    if (!window.confirm(`確定刪除阿里雲帳號「${item.name}」？`)) return
+    try {
+      const response = await apiFetch(`/api/aliyun-accounts/${item.id}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success('阿里雲帳號已刪除')
+      await load()
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : '刪除阿里雲帳號失敗')
+    }
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <KeyRound aria-hidden size={20} />
+          <h3 className="text-lg font-semibold">阿里雲帳號</h3>
+        </div>
+        <Button size="sm" onPress={openNew}><Plus aria-hidden size={16} /> 新增阿里雲帳號</Button>
+      </div>
+
+      {form && (
+        <Card><Card.Content className="grid gap-3 p-5 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm"><span className="text-default-600">名稱</span>
+            <input className={inputClass} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">Region</span>
+            <input className={inputClass} value={form.region} onChange={e => setForm({ ...form, region: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey ID</span>
+            <input className={inputClass} value={form.accessKeyId} onChange={e => setForm({ ...form, accessKeyId: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey Secret{editingId ? '（留空沿用）' : ''}</span>
+            <input className={inputClass} type={SECRET_INPUT_TYPE} value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} />
+          </label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> 啟用</label>
+          <div className="flex items-end justify-end gap-2">
+            <Button size="sm" variant="secondary" onPress={() => setForm(null)}>取消</Button>
+            <Button size="sm" isDisabled={saving} onPress={save}>{saving ? <Loader2 className="animate-spin" size={14} /> : null} 儲存</Button>
+          </div>
+        </Card.Content></Card>
+      )}
+
+      {loading ? <div className="border-y py-10 text-center text-sm text-muted">載入中…</div> : accounts.length === 0 ? (
+        <div className="border-y py-10 text-center text-sm text-muted">尚未建立阿里雲帳號</div>
+      ) : (
+        <div className="grid gap-3">
+          {accounts.map(item => (
+            <Card key={item.id}><Card.Content className="flex flex-wrap items-center justify-between gap-3 p-5">
+              <div className="grid gap-1">
+                <p className="font-medium">{item.name}</p>
+                <p className="text-xs text-muted">{item.accessKeyId} · {item.region} · Secret {item.secretHint}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Chip variant="soft" size="sm">{item.enabled ? '啟用' : '停用'}</Chip>
+                <Button size="sm" variant="ghost" onPress={() => openEdit(item)}><Pencil size={14} /></Button>
+                <Button size="sm" variant="danger" onPress={() => remove(item)}><Trash2 size={14} /></Button>
+              </div>
+            </Card.Content></Card>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

@@ -12,9 +12,12 @@ import (
 	guardcore "github.com/gakiyukr/cloud-console/internal/aliyunguard/guard"
 	guardstate "github.com/gakiyukr/cloud-console/internal/aliyunguard/state"
 	guardxtime "github.com/gakiyukr/cloud-console/internal/aliyunguard/xtime"
+	appcrypto "github.com/gakiyukr/cloud-console/internal/crypto"
+	"github.com/gakiyukr/cloud-console/internal/store"
 )
 
 type guardInstanceInput struct {
+	AliyunAccountID *int64   `json:"aliyun_account_id"`
 	Name            string   `json:"name"`
 	AK              string   `json:"ak"`
 	SK              string   `json:"sk"`
@@ -71,6 +74,7 @@ func (s *Server) guardStatus() (map[string]any, error) {
 		item := map[string]any{
 			"index": index, "name": name, "instance_id": instanceID,
 			"region":              guardconfig.GetStr(user, "region"),
+			"account_id":          int64(guardconfig.GetFloat(user, "account_id", 0)),
 			"paused":              guardconfig.GetBool(user, "paused", false),
 			"actions_enabled":     guardconfig.GetBool(user, "actions_enabled", true),
 			"limit_gb":            guardconfig.GetFloat(user, "traffic_limit_gb", 0),
@@ -130,7 +134,7 @@ func (s *Server) handleGuardInstanceCreate(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	user, err := buildGuardUser(in, nil)
+	user, err := s.buildGuardUser(in, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -175,7 +179,7 @@ func (s *Server) handleGuardInstanceUpdate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	existing, _ := users[index].(map[string]any)
-	user, err := buildGuardUser(in, existing)
+	user, err := s.buildGuardUser(in, existing)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -481,17 +485,10 @@ func (s *Server) updateGuardUser(index int, mutate func(map[string]any) error) e
 	return guardconfig.Save(s.deps.GuardPaths.Config, cfg)
 }
 
-func buildGuardUser(in guardInstanceInput, existing map[string]any) (map[string]any, error) {
+func (s *Server) buildGuardUser(in guardInstanceInput, existing map[string]any) (map[string]any, error) {
 	user := map[string]any{}
 	for k, v := range existing {
 		user[k] = v
-	}
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = guardconfig.GetStr(existing, "name")
-	}
-	if name == "" {
-		return nil, fmt.Errorf("名稱不可為空")
 	}
 	instanceID := strings.TrimSpace(in.InstanceID)
 	if instanceID == "" {
@@ -500,23 +497,57 @@ func buildGuardUser(in guardInstanceInput, existing map[string]any) (map[string]
 	if instanceID == "" {
 		return nil, fmt.Errorf("Instance ID 不可為空")
 	}
+	accountID := int64(0)
+	if in.AliyunAccountID != nil {
+		accountID = *in.AliyunAccountID
+	} else {
+		accountID = int64(guardconfig.GetFloat(existing, "account_id", 0))
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = guardconfig.GetStr(existing, "name")
+	}
 	region := strings.TrimSpace(in.Region)
 	if region == "" {
 		region = guardconfig.GetStr(existing, "region")
 	}
+	ak := strings.TrimSpace(in.AK)
+	sk := strings.TrimSpace(in.SK)
+	if accountID > 0 {
+		account, err := store.GetAliyunAccount(s.deps.DB, accountID)
+		if err != nil || account == nil {
+			return nil, fmt.Errorf("找不到指定的阿里雲帳號")
+		}
+		if !account.Enabled {
+			return nil, fmt.Errorf("指定的阿里雲帳號已停用")
+		}
+		secret, err := appcrypto.Decrypt(s.deps.Key, account.SecretCiphertext, account.SecretIV, appcrypto.AliyunAAD)
+		if err != nil {
+			return nil, fmt.Errorf("阿里雲 Secret 解密失敗")
+		}
+		ak = account.AccessKeyID
+		sk = string(secret)
+		if region == "" {
+			region = account.Region
+		}
+		user["account_id"] = accountID
+	} else {
+		if ak == "" {
+			ak = guardconfig.GetStr(existing, "ak")
+		}
+		if sk == "" {
+			sk = guardconfig.GetStr(existing, "sk")
+		}
+		delete(user, "account_id")
+	}
+	if name == "" {
+		name = instanceID
+	}
 	if region == "" {
 		return nil, fmt.Errorf("Region 不可為空")
 	}
-	ak := strings.TrimSpace(in.AK)
-	if ak == "" {
-		ak = guardconfig.GetStr(existing, "ak")
-	}
-	sk := strings.TrimSpace(in.SK)
-	if sk == "" {
-		sk = guardconfig.GetStr(existing, "sk")
-	}
 	if ak == "" || sk == "" {
-		return nil, fmt.Errorf("AccessKey ID 與 Secret 為必填")
+		return nil, fmt.Errorf("AccessKey ID 與 Secret 為必填（或選擇阿里雲帳號）")
 	}
 	limit := guardconfig.GetFloat(existing, "traffic_limit_gb", 0)
 	if in.TrafficLimitGB != nil {

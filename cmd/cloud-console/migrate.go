@@ -169,7 +169,7 @@ var importTableOrder = []string{
 	"machines", "account_regions", "oci_account_regions", "oci_instance_cache",
 	"instance_aliases", "ssh_public_keys", "operation_log", "share_links",
 	"share_link_machines", "share_link_oci_targets", "share_link_daily_usage",
-	"ddns_domains", "ddns_bindings", "proxies", "captcha_providers", "app_settings",
+	"ddns_domains", "ddns_bindings", "proxies", "captcha_providers", "app_settings", "aliyun_accounts",
 	"auth_audit_log",
 }
 

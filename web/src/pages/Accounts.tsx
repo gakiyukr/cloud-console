@@ -7,6 +7,7 @@ import { CheckCircle2, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Trash2
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { toast } from "@heroui/react/toast";
 import { Chip } from "@/components/chip";
+import { AliyunAccountsPanel } from "@/components/aliyun-accounts-panel";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
@@ -104,7 +105,7 @@ const EMPTY_OCI_FORM = {
 };
 
 export default function AccountsPage() {
-  const [activeTab, setActiveTab] = useState<"aws" | "oci">("aws");
+  const [activeTab, setActiveTab] = useState<"aws" | "oci" | "aliyun">("aws");
 
   // ─── AWS 狀態 ─────────────────────────────────────────────
   const [accounts, setAccounts] = useState<AwsAccount[]>([]);
@@ -599,7 +600,20 @@ export default function AccountsPage() {
           <span>Oracle Cloud (OCI) 帳號</span>
           <Chip variant="soft" size="sm">{ociAccounts.length}</Chip>
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("aliyun")}
+          className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm transition-colors ${
+            activeTab === "aliyun"
+              ? "border-primary text-foreground font-semibold"
+              : "border-transparent text-muted hover:text-foreground"
+          }`}
+        >
+          <span>阿里雲帳號</span>
+        </button>
       </div>
+
+      {activeTab === "aliyun" && <AliyunAccountsPanel />}
 
       {/* ─── AWS 帳號區塊 ────────────────────────────────────── */}
       {activeTab === "aws" && (
