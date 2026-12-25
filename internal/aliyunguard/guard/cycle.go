@@ -211,6 +211,9 @@ func RunCycle(paths config.Paths, cfg, st map[string]any, dryRun, noNotify bool)
 		results = append(results, result)
 		// per-instance 獨立日誌（instance_log_enabled 時逐筆寫入）
 		WriteInstanceLog(paths, user, CheckResultEntry(result), dryRun, "周期检测")
+		if !dryRun {
+			auditGuardResult(user, result)
+		}
 	}
 
 	summary := BuildSummary(results, startedAt, dryRun)

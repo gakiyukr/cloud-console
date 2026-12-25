@@ -99,6 +99,10 @@ func ControlInstance(
 			}
 		}
 		writeManualInstanceLog(paths, user, action, before, after, traffic, performed, message, level, source)
+		emitAudit(user, action, "failure", map[string]any{
+			"source": source, "before": before, "after": after,
+			"performed": performed, "message": message,
+		})
 		return &ManualError{message}
 	}
 
@@ -207,6 +211,12 @@ func ControlInstance(
 		}
 	}
 	writeManualInstanceLog(paths, user, action, before, after, traffic, performed, message, level, source)
+	emitAudit(user, action, "success", map[string]any{
+		"source": source, "before": before, "after": afterDisplay,
+		"performed": performed, "message": message,
+		"threshold_overridden": thresholdOverridden,
+		"monitor_paused":       monitorPaused, "monitor_resumed": monitorResumed,
+	})
 	updateInstanceStateAfterManual(paths, user, instanceID, name, traffic, before, after, message, level, action)
 
 	return &ControlResult{

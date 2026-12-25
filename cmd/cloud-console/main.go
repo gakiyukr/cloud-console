@@ -94,6 +94,30 @@ func serve(cfg appconfig.Config) {
 
 	migrateAliyunAccounts(conn, key, guardPaths)
 
+	// 守護的開關機事件寫入 console 操作日誌，讓三雲紀錄集中呈現。
+	guardcore.AuditHook = func(event guardcore.AuditEvent) {
+		optional := func(value string) *string {
+			if strings.TrimSpace(value) == "" {
+				return nil
+			}
+			return &value
+		}
+		var accountID *int64
+		if event.AccountID > 0 {
+			id := event.AccountID
+			accountID = &id
+		}
+		_ = store.InsertOperationLog(conn, store.OperationLog{
+			Action:          event.Action,
+			Region:          optional(event.Region),
+			InstanceID:      optional(event.InstanceID),
+			DisplayName:     optional(event.DisplayName),
+			Status:          event.Status,
+			Detail:          optional(event.Detail),
+			AliyunAccountID: accountID,
+		})
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

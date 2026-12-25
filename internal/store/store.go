@@ -58,16 +58,17 @@ type Machine struct {
 }
 
 type OperationLog struct {
-	ID           int64   `json:"id"`
-	CreatedAt    string  `json:"createdAt"`
-	Action       string  `json:"action"`
-	Region       *string `json:"region"`
-	InstanceID   *string `json:"instanceId"`
-	Status       string  `json:"status"`
-	Detail       *string `json:"detail"`
-	AWSAccountID *int64  `json:"awsAccountId"`
-	OCIAccountID *int64  `json:"ociAccountId"`
-	DisplayName  *string `json:"displayName"`
+	ID              int64   `json:"id"`
+	CreatedAt       string  `json:"createdAt"`
+	Action          string  `json:"action"`
+	Region          *string `json:"region"`
+	InstanceID      *string `json:"instanceId"`
+	Status          string  `json:"status"`
+	Detail          *string `json:"detail"`
+	AWSAccountID    *int64  `json:"awsAccountId"`
+	OCIAccountID    *int64  `json:"ociAccountId"`
+	AliyunAccountID *int64  `json:"aliyunAccountId"`
+	DisplayName     *string `json:"displayName"`
 }
 
 type OCIInstance struct {
@@ -482,15 +483,17 @@ var ErrDuplicate = errors.New("duplicate")
 
 func InsertOperationLog(conn *sql.DB, entry OperationLog) error {
 	_, err := conn.Exec(`INSERT INTO operation_log
-		(action, region, instance_id, status, detail, aws_account_id, oci_account_id, display_name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		(action, region, instance_id, status, detail, aws_account_id, oci_account_id, aliyun_account_id, display_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.Action, entry.Region, entry.InstanceID, entry.Status, entry.Detail,
-		nullableIntValue(entry.AWSAccountID), nullableIntValue(entry.OCIAccountID), entry.DisplayName)
+		nullableIntValue(entry.AWSAccountID), nullableIntValue(entry.OCIAccountID),
+		nullableIntValue(entry.AliyunAccountID), entry.DisplayName)
 	return err
 }
 
 type LogFilter struct {
 	AccountID string
+	Platform  string
 	Action    string
 	Status    string
 	Limit     int
@@ -498,11 +501,32 @@ type LogFilter struct {
 
 func ListOperationLogs(conn *sql.DB, filter LogFilter) ([]OperationLog, error) {
 	query := `SELECT id, created_at, action, region, instance_id, status, detail,
-		aws_account_id, oci_account_id, display_name FROM operation_log WHERE 1 = 1`
+		aws_account_id, oci_account_id, aliyun_account_id, display_name FROM operation_log WHERE 1 = 1`
 	var args []any
 	if filter.AccountID != "" {
-		query += ` AND (aws_account_id = ? OR oci_account_id = ?)`
-		args = append(args, filter.AccountID, filter.AccountID)
+		switch filter.Platform {
+		case "aws":
+			query += ` AND aws_account_id = ?`
+			args = append(args, filter.AccountID)
+		case "oci":
+			query += ` AND oci_account_id = ?`
+			args = append(args, filter.AccountID)
+		case "aliyun":
+			query += ` AND aliyun_account_id = ?`
+			args = append(args, filter.AccountID)
+		default:
+			query += ` AND (aws_account_id = ? OR oci_account_id = ? OR aliyun_account_id = ?)`
+			args = append(args, filter.AccountID, filter.AccountID, filter.AccountID)
+		}
+	} else if filter.Platform != "" {
+		switch filter.Platform {
+		case "aws":
+			query += ` AND aws_account_id IS NOT NULL`
+		case "oci":
+			query += ` AND oci_account_id IS NOT NULL`
+		case "aliyun":
+			query += ` AND aliyun_account_id IS NOT NULL`
+		}
 	}
 	if filter.Action != "" {
 		query += ` AND action = ?`
@@ -513,7 +537,7 @@ func ListOperationLogs(conn *sql.DB, filter LogFilter) ([]OperationLog, error) {
 		args = append(args, filter.Status)
 	}
 	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
 	query += ` ORDER BY id DESC LIMIT ?`
@@ -526,12 +550,13 @@ func ListOperationLogs(conn *sql.DB, filter LogFilter) ([]OperationLog, error) {
 	var out []OperationLog
 	for rows.Next() {
 		var e OperationLog
-		var awsID, ociID sql.NullInt64
-		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.Action, &e.Region, &e.InstanceID, &e.Status, &e.Detail, &awsID, &ociID, &e.DisplayName); err != nil {
+		var awsID, ociID, aliyunID sql.NullInt64
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.Action, &e.Region, &e.InstanceID, &e.Status, &e.Detail, &awsID, &ociID, &aliyunID, &e.DisplayName); err != nil {
 			return nil, err
 		}
 		e.AWSAccountID = nullableInt(awsID)
 		e.OCIAccountID = nullableInt(ociID)
+		e.AliyunAccountID = nullableInt(aliyunID)
 		out = append(out, e)
 	}
 	return out, rows.Err()

@@ -1,7 +1,7 @@
 'use client'
 
-// 操作日誌：檢視電源操作、Wavelength 初始化與部署的稽核記錄，
-// 支援帳號／操作／結果／筆數篩選，可下載 JSON。
+// 操作日誌：檢視 AWS／OCI／阿里雲的電源操作、守護開關機、Wavelength 初始化與部署，
+// 支援平台／帳號／操作／結果／筆數篩選，可下載 JSON。
 import { useEffect, useState } from "react";
 import { Download, Loader2, RefreshCw } from "lucide-react";
 import { Chip } from "@/components/chip";
@@ -13,6 +13,9 @@ import { apiFetch, readJson, toastDanger } from "@/lib/api-client";
 import { CustomSelect } from "@/components/ui/select";
 import { regionLabel } from "@/lib/regions";
 import { ociRegionLabel } from "@/lib/oci-regions";
+import { aliyunRegionLabel } from "@/lib/aliyun-regions";
+
+type Platform = "aws" | "oci" | "aliyun"
 
 interface OperationLog {
   id: number
@@ -24,11 +27,20 @@ interface OperationLog {
   detail: string | null
   awsAccountId: number | null
   ociAccountId: number | null
+  aliyunAccountId: number | null
+  displayName: string | null
 }
 
-interface AwsAccountOption {
+interface AccountOption {
   id: number
   name: string
+  platform: Platform
+}
+
+const PLATFORM_LABELS: Record<Platform, string> = {
+  aws: "AWS",
+  oci: "Oracle Cloud",
+  aliyun: "阿里雲",
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -36,6 +48,8 @@ const ACTION_LABELS: Record<string, string> = {
   stop: "停止執行個體",
   reboot: "重啟執行個體",
   terminate: "終止執行個體",
+  schedule_start: "排程開機",
+  schedule_stop: "排程關機",
   "reboot-ip": "更換公網 IP",
   "open-firewall": "開防火牆",
   "update-firewall": "更新防火牆規則",
@@ -73,19 +87,40 @@ function displayDetail(detail: string | null) {
   }
 }
 
+// 依日誌上的帳號欄位判斷平台；三者互斥。
+function logAccountRef(entry: OperationLog): { platform: Platform; id: number } | null {
+  if (entry.awsAccountId) return { platform: "aws", id: entry.awsAccountId };
+  if (entry.ociAccountId) return { platform: "oci", id: entry.ociAccountId };
+  if (entry.aliyunAccountId) return { platform: "aliyun", id: entry.aliyunAccountId };
+  return null;
+}
+
+function logRegionLabel(entry: OperationLog, region: string) {
+  if (entry.aliyunAccountId) return aliyunRegionLabel(region);
+  if (entry.ociAccountId) return ociRegionLabel(region);
+  return regionLabel(region);
+}
+
 export default function LogsPage() {
   const [logs, setLogs] = useState<OperationLog[]>([]);
-  const [accounts, setAccounts] = useState<AwsAccountOption[]>([]);
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState({ accountId: "", action: "", status: "", limit: 200 });
+  const [filters, setFilters] = useState({ platform: "" as Platform | "", accountId: "", action: "", status: "", limit: 200 });
 
   async function loadLogs() {
     setLoading(true);
     try {
       const query = new URLSearchParams({ limit: String(filters.limit) });
+      // 帳號選項以 platform:id 編碼，避免不同雲端的同名數字 ID 混在一起。
+      const [accountPlatform, accountID] = filters.accountId.split(":");
+      if (accountPlatform && accountID) {
+        query.set("platform", accountPlatform);
+        query.set("account_id", accountID);
+      } else if (filters.platform) {
+        query.set("platform", filters.platform);
+      }
       if (filters.action) query.set("action", filters.action);
       if (filters.status) query.set("status", filters.status);
-      if (filters.accountId) query.set("account_id", filters.accountId);
       const response = await apiFetch(`/api/logs?${query.toString()}`);
       if (!response.ok) throw new Error("載入操作日誌失敗");
       const payload = await readJson<{ logs?: OperationLog[] }>(response);
@@ -107,18 +142,29 @@ export default function LogsPage() {
     URL.revokeObjectURL(url);
   }
 
+  async function loadAccounts() {
+    const endpoints: Array<{ url: string; platform: Platform }> = [
+      { url: "/api/accounts", platform: "aws" },
+      { url: "/api/oci-accounts", platform: "oci" },
+      { url: "/api/aliyun-accounts", platform: "aliyun" },
+    ];
+    const results = await Promise.allSettled(endpoints.map(async endpoint => {
+      const response = await apiFetch(endpoint.url);
+      if (!response.ok) throw new Error(endpoint.url);
+      const payload = await readJson<{ accounts?: Array<{ id: number; name: string }> }>(response);
+      return (payload.accounts || []).map(account => ({ ...account, platform: endpoint.platform }));
+    }));
+    const merged = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    setAccounts(merged);
+    if (results.some(result => result.status === "rejected")) {
+      toastDanger("部分雲端帳號載入失敗，帳號欄可能只顯示編號");
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     async function init() {
-      try {
-        const response = await apiFetch("/api/accounts");
-        if (!response.ok) throw new Error();
-        const payload = await readJson<{ accounts: AwsAccountOption[] }>(response);
-        if (!cancelled) setAccounts(payload.accounts);
-      } catch {
-        toastDanger("載入 AWS 帳號失敗");
-      }
-      await loadLogs();
+      await Promise.all([loadAccounts(), loadLogs()]);
       if (cancelled) return;
     }
     void init();
@@ -128,12 +174,14 @@ export default function LogsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const accountOptions = accounts.filter(account => !filters.platform || account.platform === filters.platform);
+
   return (
     <div className="flex w-full flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">操作日誌</h2>
-          <p className="text-sm text-muted">查看電源操作、Wavelength 初始化與部署稽核記錄</p>
+          <p className="text-sm text-muted">查看 AWS、Oracle Cloud 與阿里雲的電源操作、守護開關機與部署稽核記錄</p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" isDisabled={loading || logs.length === 0} onPress={downloadLogs}>
@@ -148,15 +196,32 @@ export default function LogsPage() {
       </div>
 
       <Card>
-        <Card.Content className="grid gap-3 p-6 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_140px_auto] lg:items-end">
+        <Card.Content className="grid gap-3 p-6 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_140px_auto] lg:items-end">
           <div className="grid gap-2">
-            <label htmlFor="log-account" className="text-sm font-medium">AWS 帳號</label>
+            <label htmlFor="log-platform" className="text-sm font-medium">平台</label>
+            <CustomSelect
+              id="log-platform"
+              value={filters.platform}
+              options={[
+                { value: "", label: "全部平台" },
+                { value: "aws", label: "AWS" },
+                { value: "oci", label: "Oracle Cloud" },
+                { value: "aliyun", label: "阿里雲" },
+              ]}
+              onChange={val => setFilters(previous => ({ ...previous, platform: val as Platform | "", accountId: "" }))}
+            />
+          </div>
+          <div className="grid gap-2">
+            <label htmlFor="log-account" className="text-sm font-medium">帳號</label>
             <CustomSelect
               id="log-account"
               value={filters.accountId}
               options={[
                 { value: "", label: "全部帳號" },
-                ...accounts.map(account => ({ value: String(account.id), label: account.name })),
+                ...accountOptions.map(account => ({
+                  value: `${account.platform}:${account.id}`,
+                  label: `${PLATFORM_LABELS[account.platform]} · ${account.name}`,
+                })),
               ]}
               onChange={val => setFilters(previous => ({ ...previous, accountId: val }))}
             />
@@ -219,42 +284,58 @@ export default function LogsPage() {
                     <Table.Header>
                       <Table.Column isRowHeader>時間</Table.Column>
                       <Table.Column>操作</Table.Column>
-                      <Table.Column>AWS 帳號</Table.Column>
+                      <Table.Column>雲端帳號</Table.Column>
                       <Table.Column>地區／執行個體</Table.Column>
                       <Table.Column>結果</Table.Column>
                       <Table.Column>詳細資料</Table.Column>
                     </Table.Header>
                     <Table.Body>
-                      {logs.map(entry => (
-                        <Table.Row id={String(entry.id)} key={entry.id}>
-                          <Table.Cell>
-                            <span className="whitespace-nowrap text-xs">
-                              {formatCreatedAt(entry.createdAt)}
-                            </span>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <div className="font-medium">{ACTION_LABELS[entry.action] || entry.action}</div>
-                            <div className="font-mono text-xs text-muted">{entry.action}</div>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <div className="text-xs">{entry.awsAccountId ? `#${entry.awsAccountId}` : "—"}</div>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <div className="font-mono text-xs">{entry.region ? (entry.ociAccountId ? ociRegionLabel(entry.region) : regionLabel(entry.region)) : "—"}</div>
-                            <div className="font-mono text-xs text-muted">{entry.instanceId || "—"}</div>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <Chip variant={entry.status === "success" ? "primary" : "soft"} size="sm">
-                              {entry.status === "success" ? "成功" : "失敗"}
-                            </Chip>
-                          </Table.Cell>
-                          <Table.Cell>
-                            <pre className="max-h-48 max-w-2xl overflow-auto whitespace-pre-wrap break-all text-xs">
-                              {displayDetail(entry.detail)}
-                            </pre>
-                          </Table.Cell>
-                        </Table.Row>
-                      ))}
+                      {logs.map(entry => {
+                        const accountRef = logAccountRef(entry);
+                        const account = accountRef
+                          ? accounts.find(item => item.platform === accountRef.platform && item.id === accountRef.id)
+                          : undefined;
+                        return (
+                          <Table.Row id={String(entry.id)} key={entry.id}>
+                            <Table.Cell>
+                              <span className="whitespace-nowrap text-xs">
+                                {formatCreatedAt(entry.createdAt)}
+                              </span>
+                            </Table.Cell>
+                            <Table.Cell>
+                              <div className="font-medium">{ACTION_LABELS[entry.action] || entry.action}</div>
+                              <div className="font-mono text-xs text-muted">{entry.action}</div>
+                            </Table.Cell>
+                            <Table.Cell>
+                              {accountRef ? (
+                                <div className="text-xs">
+                                  <div className="font-medium">{account?.name || `#${accountRef.id}`}</div>
+                                  <div className="text-muted">{PLATFORM_LABELS[accountRef.platform]}</div>
+                                </div>
+                              ) : (
+                                <div className="text-xs text-muted">—</div>
+                              )}
+                            </Table.Cell>
+                            <Table.Cell>
+                              <div className="font-mono text-xs">{entry.region ? logRegionLabel(entry, entry.region) : "—"}</div>
+                              <div className="font-mono text-xs text-muted">{entry.instanceId || "—"}</div>
+                              {entry.displayName ? <div className="text-xs text-muted">{entry.displayName}</div> : null}
+                            </Table.Cell>
+                            <Table.Cell>
+                              <div className="whitespace-nowrap">
+                                <Chip variant={entry.status === "success" ? "primary" : "soft"} size="sm">
+                                  {entry.status === "success" ? "成功" : "失敗"}
+                                </Chip>
+                              </div>
+                            </Table.Cell>
+                            <Table.Cell>
+                              <pre className="max-h-48 max-w-2xl overflow-auto whitespace-pre-wrap break-all text-xs">
+                                {displayDetail(entry.detail)}
+                              </pre>
+                            </Table.Cell>
+                          </Table.Row>
+                        );
+                      })}
                     </Table.Body>
                   </Table.Content>
                 </Table.ScrollContainer>

@@ -26,8 +26,14 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
+	platform := query.Get("platform")
+	if platform != "" && platform != "aws" && platform != "oci" && platform != "aliyun" {
+		writeError(w, http.StatusBadRequest, "platform 參數無效")
+		return
+	}
 	logs, err := store.ListOperationLogs(s.deps.DB, store.LogFilter{
-		AccountID: query.Get("account_id"), Action: query.Get("action"), Status: status, Limit: limit,
+		AccountID: query.Get("account_id"), Platform: platform,
+		Action: query.Get("action"), Status: status, Limit: limit,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "讀取操作日誌失敗")

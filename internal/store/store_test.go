@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/gakiyukr/cloud-console/internal/db"
@@ -87,6 +88,29 @@ func TestOperationLogsAndRegions(t *testing.T) {
 	logs, err := ListOperationLogs(conn, LogFilter{AccountID: "1", Limit: 10})
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("ListOperationLogs: %v %v", logs, err)
+	}
+
+	aliyunAccount, err := CreateAliyunAccount(conn, "aliyun", "AK", "c", "i", "hint", "cn-hongkong", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertOperationLog(conn, OperationLog{
+		Action: "stop", InstanceID: &instance, Status: "success", AliyunAccountID: &aliyunAccount.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accountID := strconv.FormatInt(aliyunAccount.ID, 10)
+	logs, err = ListOperationLogs(conn, LogFilter{AccountID: accountID, Platform: "aliyun", Limit: 10})
+	if err != nil || len(logs) != 1 || logs[0].AliyunAccountID == nil || *logs[0].AliyunAccountID != aliyunAccount.ID {
+		t.Fatalf("阿里雲日誌篩選不符: %v %v", logs, err)
+	}
+	logs, err = ListOperationLogs(conn, LogFilter{Platform: "aliyun", Limit: 10})
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("阿里雲平台篩選不符: %v %v", logs, err)
+	}
+	logs, err = ListOperationLogs(conn, LogFilter{Platform: "oci", Limit: 10})
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("OCI 平台不應含阿里雲日誌: %v %v", logs, err)
 	}
 }
 
