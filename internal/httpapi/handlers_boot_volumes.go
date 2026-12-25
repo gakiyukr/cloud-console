@@ -9,12 +9,7 @@ import (
 )
 
 func (s *Server) handleBootVolumesList(w http.ResponseWriter, r *http.Request) {
-	accountID, err := parseOptionalID(r.URL.Query().Get("account_id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
-		return
-	}
-	_, client, region, compartment, err := s.ociNetworkContext(accountID, r.URL.Query().Get("region"))
+	_, client, region, compartment, err := s.ociNetworkContext(r.URL.Query().Get("account_id"), r.URL.Query().Get("region"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -78,12 +73,7 @@ func (s *Server) handleBootVolumeDelete(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "引導卷 OCID 格式無效")
 		return
 	}
-	accountID, err := parseOptionalID(r.URL.Query().Get("account_id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
-		return
-	}
-	account, client, region, compartment, err := s.ociNetworkContext(accountID, r.URL.Query().Get("region"))
+	account, client, region, compartment, err := s.ociNetworkContext(r.URL.Query().Get("account_id"), r.URL.Query().Get("region"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
