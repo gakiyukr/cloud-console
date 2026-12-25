@@ -483,7 +483,7 @@ export default function TenantPage() {
                         <div className="flex flex-nowrap items-center gap-1">
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="secondary"
                             onPress={() => {
                               setEditTarget(user);
                               setEditEmail(user.email);
@@ -492,14 +492,14 @@ export default function TenantPage() {
                           >
                             編輯
                           </Button>
-                          <Button size="sm" variant="ghost" onPress={() => setPasswordTarget(user)}>
+                          <Button size="sm" variant="secondary" onPress={() => setPasswordTarget(user)}>
                             重置密碼
                           </Button>
-                          <Button size="sm" variant="ghost" onPress={() => setClearKeyTarget(user)}>
+                          <Button size="sm" variant="secondary" onPress={() => setClearKeyTarget(user)}>
                             清 API Key
                           </Button>
-                          <Button size="sm" variant="ghost" aria-label="刪除使用者" onPress={() => setDeleteTarget(user)}>
-                            <Trash2 aria-hidden size={14} className="text-danger" />
+                          <Button size="sm" variant="danger" aria-label="刪除使用者" onPress={() => setDeleteTarget(user)}>
+                            <Trash2 aria-hidden size={14} />
                           </Button>
                         </div>
                       </Table.Cell>
