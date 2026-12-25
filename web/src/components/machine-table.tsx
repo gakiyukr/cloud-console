@@ -138,7 +138,7 @@ export function MachineTable({
                         {machine.instanceId}
                       </span>
                       {machine.isWavelength ? (
-                        <Chip variant="secondary" size="sm">WL</Chip>
+                        <Chip variant="secondary" size="sm">Wavelength</Chip>
                       ) : null}
                     </div>
                     <div className="truncate text-xs text-muted" title={machine.name || undefined}>

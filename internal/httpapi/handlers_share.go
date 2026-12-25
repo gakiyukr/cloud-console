@@ -260,6 +260,7 @@ func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
 		machines = append(machines, map[string]any{
 			"key": fmt.Sprintf("aws:%d", machine.ID), "id": machine.ID, "name": name,
 			"state": state, "publicIpAddress": ip, "cooldownUntil": cooldownUntil,
+			"isWavelength": machine.IsWavelength,
 		})
 	}
 	var dailyUsage any

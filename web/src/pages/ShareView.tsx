@@ -287,6 +287,7 @@ interface ShareMachine {
   state: string | null
   publicIpAddress: string | null
   cooldownUntil: number | null
+  isWavelength?: boolean
 }
 
 interface CaptchaProviderInfo {
@@ -501,9 +502,12 @@ export default function ShareView() {
               <Card key={machine.key} className="min-w-0">
                 <Card.Content className="grid grid-cols-1 gap-3 p-6">
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="min-w-0 truncate text-base font-semibold" title={machine.name}>
-                      {machine.name}
-                    </h2>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h2 className="min-w-0 truncate text-base font-semibold" title={machine.name}>
+                        {machine.name}
+                      </h2>
+                      {machine.isWavelength ? <Chip variant="secondary" size="sm">Wavelength</Chip> : null}
+                    </div>
                     <Chip variant={stateBadgeVariant(machine.state)} size="sm">
                       {stateLabel(machine.state)}
                     </Chip>
