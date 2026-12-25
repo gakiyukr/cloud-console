@@ -239,3 +239,56 @@ func pollLightsailState(ctx context.Context, client *lightsail.Client, instanceN
 	}
 	return fmt.Errorf("等待 Lightsail 執行個體狀態 %s 逾時", target)
 }
+
+// RotateEC2IPv6 只更換 IPv6：Unassign 全部現有位址後重新 Assign 一個。
+func (p *Provider) RotateEC2IPv6(ctx context.Context, region, instanceID string) (string, string, error) {
+	client := p.ec2Client(region)
+	instance, err := describeEC2Instance(ctx, client, instanceID)
+	if err != nil {
+		return "", "", err
+	}
+	networkInterfaceID := ""
+	existing := []string{}
+	for _, nic := range instance.NetworkInterfaces {
+		if networkInterfaceID == "" {
+			networkInterfaceID = aws.ToString(nic.NetworkInterfaceId)
+		}
+		for _, address := range nic.Ipv6Addresses {
+			if value := aws.ToString(address.Ipv6Address); value != "" {
+				existing = append(existing, value)
+			}
+		}
+	}
+	if networkInterfaceID == "" {
+		return "", "", fmt.Errorf("執行個體缺少主要網路介面")
+	}
+	if len(existing) == 0 {
+		return "", "", fmt.Errorf("此機器尚未指派 IPv6，請先開通")
+	}
+	previous := existing[0]
+	if _, err := client.UnassignIpv6Addresses(ctx, &ec2.UnassignIpv6AddressesInput{
+		NetworkInterfaceId: aws.String(networkInterfaceID), Ipv6Addresses: existing,
+	}); err != nil {
+		return "", "", err
+	}
+	if _, err := client.AssignIpv6Addresses(ctx, &ec2.AssignIpv6AddressesInput{
+		NetworkInterfaceId: aws.String(networkInterfaceID), Ipv6AddressCount: aws.Int32(1),
+	}); err != nil {
+		return "", "", err
+	}
+	for attempt := 0; attempt < 10; attempt++ {
+		time.Sleep(2 * time.Second)
+		updated, err := describeEC2Instance(ctx, client, instanceID)
+		if err != nil {
+			continue
+		}
+		for _, nic := range updated.NetworkInterfaces {
+			for _, address := range nic.Ipv6Addresses {
+				if value := aws.ToString(address.Ipv6Address); value != "" && value != previous {
+					return previous, value, nil
+				}
+			}
+		}
+	}
+	return previous, "", fmt.Errorf("位址已重新指派，但尚未取得新 IPv6，請稍後重新整理")
+}

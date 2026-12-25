@@ -61,6 +61,12 @@ func (f *fakeAWS) LightsailAction(ctx context.Context, region, name, action stri
 	f.actions = append(f.actions, "lightsail:"+action)
 	return nil
 }
+func (f *fakeAWS) ListEC2Instances(ctx context.Context, region string) ([]aws.EC2Instance, error) {
+	return []aws.EC2Instance{{ID: "i-web", Name: "web", State: "running", PublicIP: "203.0.113.10", Region: region}}, nil
+}
+func (f *fakeAWS) RotateEC2IPv6(ctx context.Context, region, instanceID string) (string, string, error) {
+	return "2001:db8::1", "2001:db8::2", nil
+}
 func (f *fakeAWS) RotateEC2PublicIP(ctx context.Context, region, instanceID string, includeIPv6 bool) (*aws.RotateIPOutcome, error) {
 	f.actions = append(f.actions, "rotate-ip:ec2")
 	return &aws.RotateIPOutcome{PreviousIP: "203.0.113.10", NewIP: "203.0.113.11", Method: "stop-start"}, nil
@@ -305,6 +311,15 @@ func (f *fakeOCI) ListCreateOptions(ctx context.Context, region, compartment str
 }
 func (f *fakeOCI) ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error) {
 	return []map[string]any{{"id": "ocid1.image.oc1..i", "displayName": "Oracle Linux 9", "os": "Oracle Linux", "osVersion": "9"}}, nil
+}
+func (f *fakeOCI) ListBootVolumes(ctx context.Context, region, compartment string) ([]oci.BootVolumeItem, error) {
+	return []oci.BootVolumeItem{{ID: "ocid1.bootvolume.oc1..b", Name: "boot", SizeInGBs: 50, State: "AVAILABLE"}}, nil
+}
+func (f *fakeOCI) UpdateBootVolume(ctx context.Context, region, id string, sizeInGBs, vpusPerGB *int64) error {
+	return nil
+}
+func (f *fakeOCI) DeleteBootVolume(ctx context.Context, region, compartment, id string) error {
+	return nil
 }
 func (f *fakeOCI) InitializeNetwork(ctx context.Context, region, compartment string) (*oci.NetworkInitResult, error) {
 	return &oci.NetworkInitResult{VcnID: "ocid1.vcn.oc1..new", SubnetID: "ocid1.subnet.oc1..new", Warnings: []string{}}, nil

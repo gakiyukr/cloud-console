@@ -57,6 +57,14 @@ func (p *Provider) vcnClient(region string) (core.VirtualNetworkClient, error) {
 	return client, err
 }
 
+func (p *Provider) blockstorageClient(region string) (core.BlockstorageClient, error) {
+	client, err := core.NewBlockstorageClientWithConfigurationProvider(p.configProvider(region))
+	if err == nil {
+		p.applyHTTPClient(&client.BaseClient)
+	}
+	return client, err
+}
+
 func (p *Provider) monitoringClient(region string) (monitoring.MonitoringClient, error) {
 	client, err := monitoring.NewMonitoringClientWithConfigurationProvider(p.configProvider(region))
 	if err == nil {

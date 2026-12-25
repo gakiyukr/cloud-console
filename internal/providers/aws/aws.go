@@ -371,3 +371,28 @@ func (p *Provider) EnableRegion(ctx context.Context, region string) error {
 	}
 	return nil
 }
+
+// ListEC2Instances 列出指定 Region 的全部 EC2 執行個體（供新增機器挑選）。
+func (p *Provider) ListEC2Instances(ctx context.Context, region string) ([]EC2Instance, error) {
+	result, err := p.ec2Client(region).DescribeInstances(ctx, &ec2.DescribeInstancesInput{})
+	if err != nil {
+		return nil, err
+	}
+	out := []EC2Instance{}
+	for _, reservation := range result.Reservations {
+		for _, inst := range reservation.Instances {
+			item := EC2Instance{
+				ID: aws.ToString(inst.InstanceId), State: string(inst.State.Name),
+				Type: string(inst.InstanceType), PublicDNS: aws.ToString(inst.PublicDnsName),
+				PublicIP: aws.ToString(inst.PublicIpAddress), Region: region,
+			}
+			for _, tag := range inst.Tags {
+				if aws.ToString(tag.Key) == "Name" {
+					item.Name = aws.ToString(tag.Value)
+				}
+			}
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
