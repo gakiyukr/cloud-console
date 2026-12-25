@@ -234,29 +234,29 @@ export function MachineTable({
                         操作
                       </Dropdown.Trigger>
                       <Dropdown.Popover>
-                        <Dropdown.Menu onAction={key => handleAction(String(key), machine)}>
-                          <Dropdown.Item id="refresh" isDisabled={refreshing}>重新整理狀態</Dropdown.Item>
+                        <Dropdown.Menu>
+                          <Dropdown.Item id="refresh" isDisabled={refreshing} onAction={() => handleAction("refresh", machine)}>重新整理狀態</Dropdown.Item>
                           {machine.state !== "running" ? (
-                            <Dropdown.Item id="start" isDisabled={actionPendingId === machine.id}>啟動</Dropdown.Item>
+                            <Dropdown.Item id="start" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("start", machine)}>啟動</Dropdown.Item>
                           ) : (
                             <>
-                              <Dropdown.Item id="reboot" isDisabled={actionPendingId === machine.id}>重啟</Dropdown.Item>
+                              <Dropdown.Item id="reboot" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("reboot", machine)}>重啟</Dropdown.Item>
                               {showRebootIp ? (
-                                <Dropdown.Item id="reboot-ip" isDisabled={actionPendingId !== null || busyPending}>更換 IP</Dropdown.Item>
+                                <Dropdown.Item id="reboot-ip" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("reboot-ip", machine)}>更換 IP</Dropdown.Item>
                               ) : null}
                               {showIpv6 && !machine.isWavelength ? (
-                                <Dropdown.Item id="ipv6" isDisabled={actionPendingId !== null || busyPending}>IPv6</Dropdown.Item>
+                                <Dropdown.Item id="ipv6" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("ipv6", machine)}>IPv6</Dropdown.Item>
                               ) : null}
                               {showFirewall ? (
-                                <Dropdown.Item id="firewall" isDisabled={actionPendingId !== null || busyPending}>開防火牆</Dropdown.Item>
+                                <Dropdown.Item id="firewall" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("firewall", machine)}>開防火牆</Dropdown.Item>
                               ) : null}
                               {showManageFirewall ? (
-                                <Dropdown.Item id="rules" isDisabled={actionPendingId !== null || busyPending}>防火牆規則</Dropdown.Item>
+                                <Dropdown.Item id="rules" isDisabled={actionPendingId !== null || busyPending} onAction={() => handleAction("rules", machine)}>防火牆規則</Dropdown.Item>
                               ) : null}
-                              <Dropdown.Item id="stop" isDisabled={actionPendingId === machine.id}>關閉</Dropdown.Item>
+                              <Dropdown.Item id="stop" isDisabled={actionPendingId === machine.id} onAction={() => handleAction("stop", machine)}>關閉</Dropdown.Item>
                             </>
                           )}
-                          <Dropdown.Item id="terminate" isDisabled={actionPendingId === machine.id} className="text-danger">
+                          <Dropdown.Item id="terminate" isDisabled={actionPendingId === machine.id} className="text-danger" onAction={() => handleAction("terminate", machine)}>
                             終止
                           </Dropdown.Item>
                         </Dropdown.Menu>
