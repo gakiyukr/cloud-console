@@ -120,6 +120,17 @@ func (p *Provider) DescribeEC2(ctx context.Context, region string, ids []string)
 					item.Name = aws.ToString(tag.Value)
 				}
 			}
+			// Wavelength 的公網 IP 是 Carrier IP，掛在網路介面的 association 上。
+			if item.PublicIP == "" {
+				for _, nic := range inst.NetworkInterfaces {
+					if nic.Association != nil {
+						if carrier := aws.ToString(nic.Association.CarrierIp); carrier != "" {
+							item.PublicIP = carrier
+							break
+						}
+					}
+				}
+			}
 			item.IPv6 = aws.ToString(inst.Ipv6Address)
 			out[item.ID] = item
 		}
