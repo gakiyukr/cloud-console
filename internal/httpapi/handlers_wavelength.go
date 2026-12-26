@@ -10,15 +10,25 @@ import (
 	"github.com/gakiyukr/cloud-console/internal/store"
 )
 
-func (s *Server) wavelengthAWS(w http.ResponseWriter, r *http.Request) (*store.AWSAccount, AWSClient, string, bool) {
+// wavelengthAccount 只解析帳號；供「列 Region 清單」這類不需要 region 的端點使用。
+func (s *Server) wavelengthAccount(w http.ResponseWriter, r *http.Request) (*store.AWSAccount, AWSClient, bool) {
 	accountID, err := parseOptionalID(r.URL.Query().Get("account_id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "帳號 ID 無效。")
-		return nil, nil, "", false
+		return nil, nil, false
 	}
 	account, client, err := s.awsFor(r.Context(), accountID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, nil, false
+	}
+	return account, client, true
+}
+
+// wavelengthAWS 解析帳號並要求 region 查詢參數（Region 清單以外的端點使用）。
+func (s *Server) wavelengthAWS(w http.ResponseWriter, r *http.Request) (*store.AWSAccount, AWSClient, string, bool) {
+	account, client, ok := s.wavelengthAccount(w, r)
+	if !ok {
 		return nil, nil, "", false
 	}
 	region := strings.TrimSpace(r.URL.Query().Get("region"))
@@ -213,7 +223,8 @@ func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) 
 	})
 }
 func (s *Server) handleWavelengthRegions(w http.ResponseWriter, r *http.Request) {
-	_, client, _, ok := s.wavelengthAWS(w, r)
+	// 列 Region 清單時使用者尚未選擇 region，不能走 wavelengthAWS 的 region 檢查。
+	_, client, ok := s.wavelengthAccount(w, r)
 	if !ok {
 		return
 	}

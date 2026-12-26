@@ -54,8 +54,16 @@ func TestWavelengthAPI(t *testing.T) {
 		t.Fatalf("建立 AWS 帳號失敗: %d", resp.StatusCode)
 	}
 
-	resp = c.do("GET", "/api/wavelength/zones?account_id=1&region=us-east-1", nil, true)
+	// Region 清單不應要求 region 查詢參數（使用者還沒選到 Region）；
+	// 這裡曾因共用 wavelengthAWS 的 region 檢查而永遠 400。
+	resp = c.do("GET", "/api/wavelength/regions?account_id=1", nil, true)
 	body := readBody(t, resp)
+	if resp.StatusCode != 200 || len(body["regions"].([]any)) != 2 {
+		t.Fatalf("Region 清單查詢失敗: %d %v", resp.StatusCode, body)
+	}
+
+	resp = c.do("GET", "/api/wavelength/zones?account_id=1&region=us-east-1", nil, true)
+	body = readBody(t, resp)
 	if resp.StatusCode != 200 || len(body["zones"].([]any)) != 1 {
 		t.Fatalf("Zone 查詢失敗: %d %v", resp.StatusCode, body)
 	}
