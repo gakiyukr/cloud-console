@@ -220,6 +220,23 @@ func (p *Provider) ListEC2Regions(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// ListEnabledEC2Regions 回傳帳號已啟用的 Region（DescribeRegions 不帶
+// AllRegions 時僅含啟用中區域，未開通的 opt-in 區域不會出現）。
+func (p *Provider) ListEnabledEC2Regions(ctx context.Context) ([]string, error) {
+	result, err := p.ec2Client("us-east-1").DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, region := range result.Regions {
+		if region.RegionName != nil {
+			out = append(out, *region.RegionName)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // ListLightsailRegions 回傳 Lightsail 可用區域。
 func (p *Provider) ListLightsailRegions(ctx context.Context) ([]string, error) {
 	result, err := p.lightsailClient("us-east-1").GetRegions(ctx, &lightsail.GetRegionsInput{})

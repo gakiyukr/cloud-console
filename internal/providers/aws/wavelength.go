@@ -44,9 +44,30 @@ type WavelengthDeployResult struct {
 	Warnings        []string `json:"warnings"`
 }
 
+// WavelengthParentRegions 是目前提供 Wavelength Zone 的母 Region。
+// 來源：AWS 官方 Wavelength locations 頁；2026-12 以真實帳號
+// DescribeAvailabilityZones(AllAvailabilityZones) 全區掃描驗證：
+// ap-northeast-1=KDDI 東京(nrt)/大阪(kix)、eu-west-2=BT 曼徹斯特、
+// eu-west-3=Orange 卡薩布蘭卡/達卡。美國 Verizon 各點已不在清單。
+// Wavelength 上新母 Region 時需同步更新此清單。
+var WavelengthParentRegions = []string{"ap-northeast-1", "eu-west-2", "eu-west-3"}
+
+// WavelengthSupportedRegion 判斷 region 是否為 Wavelength 支援的母 Region。
+func WavelengthSupportedRegion(region string) bool {
+	for _, candidate := range WavelengthParentRegions {
+		if candidate == region {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) ListWavelengthZones(ctx context.Context, region string) ([]WavelengthZone, error) {
 	client := p.ec2Client(region)
+	// Wavelength Zone 必須帶 AllAvailabilityZones 才會出現在回應裡
+	// （預設只回普通 AZ，導致 Zone 下拉恆空）。
 	response, err := client.DescribeAvailabilityZones(ctx, &ec2.DescribeAvailabilityZonesInput{
+		AllAvailabilityZones: aws.Bool(true),
 		Filters: []ec2types.Filter{
 			{Name: aws.String("zone-type"), Values: []string{"wavelength-zone"}},
 			{Name: aws.String("state"), Values: []string{"available"}},

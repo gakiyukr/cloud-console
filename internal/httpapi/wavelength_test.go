@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -55,10 +56,15 @@ func TestWavelengthAPI(t *testing.T) {
 	}
 
 	// Region 清單不應要求 region 查詢參數（使用者還沒選到 Region）；
-	// 這裡曾因共用 wavelengthAWS 的 region 檢查而永遠 400。
+	// 且只列 Wavelength 支援的母 Region ∩ 帳號已啟用（fake 啟用 5 個，
+	// 硬編碼支援 ap-northeast-1/eu-west-2/eu-west-3 → 應恰好回這 3 個）。
 	resp = c.do("GET", "/api/wavelength/regions?account_id=1", nil, true)
 	body := readBody(t, resp)
-	if resp.StatusCode != 200 || len(body["regions"].([]any)) != 2 {
+	list, _ := body["regions"].([]any)
+	joined := fmt.Sprint(list)
+	if resp.StatusCode != 200 || len(list) != 3 ||
+		!strings.Contains(joined, "ap-northeast-1") || !strings.Contains(joined, "eu-west-3") ||
+		strings.Contains(joined, "us-east-1") {
 		t.Fatalf("Region 清單查詢失敗: %d %v", resp.StatusCode, body)
 	}
 

@@ -223,15 +223,28 @@ func (s *Server) handleWavelengthDeploy(w http.ResponseWriter, r *http.Request) 
 	})
 }
 func (s *Server) handleWavelengthRegions(w http.ResponseWriter, r *http.Request) {
-	// 列 Region 清單時使用者尚未選擇 region，不能走 wavelengthAWS 的 region 檢查。
+	// 列 Region 清單時使用者還沒選 region，不能走 wavelengthAWS 的 region 檢查。
 	_, client, ok := s.wavelengthAccount(w, r)
 	if !ok {
 		return
 	}
-	regions, err := client.ListEC2Regions(r.Context())
+	// 只列 Wavelength 支援的母 Region，再隱藏帳號未啟用的；
+	// 查詢啟用狀態失敗時退回完整支援清單，避免下拉整個不可用。
+	enabled, err := client.ListEnabledEC2Regions(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "讀取 Region 失敗: "+err.Error())
+		logf("查詢帳號啟用 Region 失敗，退回 Wavelength 支援清單: %v", err)
+		writeJSON(w, http.StatusOK, map[string]any{"regions": aws.WavelengthParentRegions})
 		return
+	}
+	enabledSet := make(map[string]bool, len(enabled))
+	for _, region := range enabled {
+		enabledSet[region] = true
+	}
+	regions := []string{}
+	for _, region := range aws.WavelengthParentRegions {
+		if enabledSet[region] {
+			regions = append(regions, region)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"regions": regions})
 }

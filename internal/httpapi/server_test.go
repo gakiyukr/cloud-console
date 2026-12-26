@@ -127,6 +127,9 @@ func (f *fakeAWS) EnableRegion(ctx context.Context, region string) error {
 func (f *fakeAWS) ListEC2Regions(ctx context.Context) ([]string, error) {
 	return []string{"us-east-1", "eu-west-1"}, nil
 }
+func (f *fakeAWS) ListEnabledEC2Regions(ctx context.Context) ([]string, error) {
+	return []string{"us-east-1", "ap-northeast-1", "eu-west-1", "eu-west-2", "eu-west-3"}, nil
+}
 func (f *fakeAWS) ListLightsailRegions(ctx context.Context) ([]string, error) {
 	return []string{"us-east-1"}, nil
 }

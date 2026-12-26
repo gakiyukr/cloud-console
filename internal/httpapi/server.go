@@ -33,6 +33,7 @@ type AWSClient interface {
 	ListLightsail(ctx context.Context, region string) ([]aws.LightsailInstance, error)
 	LightsailAction(ctx context.Context, region, name, action string) error
 	ListEC2Regions(ctx context.Context) ([]string, error)
+	ListEnabledEC2Regions(ctx context.Context) ([]string, error)
 	ListLightsailRegions(ctx context.Context) ([]string, error)
 	ListLightsailFirewall(ctx context.Context, region, name string) ([]aws.FirewallRule, bool, error)
 	PutLightsailFirewall(ctx context.Context, region, name string, rules []aws.FirewallRule) error
