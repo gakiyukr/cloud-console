@@ -26,6 +26,7 @@ interface AwsAccountOption {
 interface BlueprintOption {
   blueprintId: string
   name: string
+  version: string
   description: string
   platform: string
   group: string
@@ -389,7 +390,8 @@ export default function LightsailPage() {
               placeholder={loadingBlueprints ? "載入中..." : "請選擇 Blueprint"}
               options={blueprints.map(bp => ({
                 value: bp.blueprintId,
-                label: bp.name,
+                // 同名 OS 有多個版本（Debian／Ubuntu…），標籤必須帶版本才可辨識。
+                label: bp.version ? `${bp.name} ${bp.version}` : bp.name,
               }))}
               onChange={(val) => setForm(previous => ({ ...previous, blueprintId: val }))}
               disabled={!form.region || loadingBlueprints || busy}

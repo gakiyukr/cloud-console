@@ -42,6 +42,8 @@ func (p *Provider) ListLightsailBlueprints(ctx context.Context, region string) (
 		name := aws.ToString(bp.Name)
 		out = append(out, map[string]any{
 			"blueprintId": aws.ToString(bp.BlueprintId), "name": name,
+			// 同名 OS（Debian／Ubuntu 各有多個版本）必須帶版本才能區分。
+			"version":     aws.ToString(bp.Version),
 			"description": aws.ToString(bp.Description), "platform": string(bp.Platform),
 			"group": aws.ToString(bp.Group),
 		})
