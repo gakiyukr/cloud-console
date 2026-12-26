@@ -214,6 +214,9 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/ec2/vpcs", s.protected(s.handleVPCs))
 	// AWS CLI 執行器：以儲存帳號憑證跑 aws 子進程，SSE 串流輸出。
 	mux.HandleFunc("POST /api/aws-cli", s.mutation(s.handleAWSCLI))
+	// 插件（伺服器端工具）狀態與一鍵安裝。
+	mux.HandleFunc("GET /api/plugins", s.protected(s.handlePluginsList))
+	mux.HandleFunc("POST /api/plugins/{plugin}/install", s.mutation(s.handlePluginInstall))
 	mux.HandleFunc("GET /api/ec2/instances", s.protected(s.handleEC2InstancesList))
 	mux.HandleFunc("GET /api/ec2/regions", s.protected(s.handleEC2RegionsList))
 	mux.HandleFunc("GET /api/ec2/os-options", s.protected(s.handleEC2OSOptions))

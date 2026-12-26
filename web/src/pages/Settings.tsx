@@ -2,7 +2,7 @@
 
 // 設定：SSH 公鑰庫（部署登入用）、DDNS（Cloudflare）與人機驗證（Cap）。
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Cloud, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Activity, Cloud, KeyRound, Loader2, Plus, Puzzle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "@heroui/react/toast";
 import { Chip } from "@/components/chip";
 import { useConfirm } from "@/components/confirm-provider";
@@ -11,6 +11,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Input } from "@heroui/react/input";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { readDeploymentStream } from "@/lib/deployment-stream";
 import { AccountSecurityPanel } from "@/components/account-security-panel";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
 import { Switch } from "@/components/ui/switch";
@@ -18,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CustomSelect } from "@/components/ui/select";
 
-type SettingsTab = "security" | "ssh" | "ddns" | "captcha" | "proxy"
+type SettingsTab = "security" | "ssh" | "ddns" | "captcha" | "proxy" | "plugins"
 
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "security", label: "帳戶安全" },
@@ -26,6 +27,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "ddns", label: "DDNS" },
   { id: "captcha", label: "人機驗證" },
   { id: "proxy", label: "出口代理" },
+  { id: "plugins", label: "插件" },
 ]
 
 // 尾段自由文字（email、主機名等）作為備註顯示
@@ -148,6 +150,77 @@ export default function SettingsPage() {
     username: "",
     password: "",
   });
+
+  // ── 插件（伺服器端工具）：AWS CLI 狀態與一鍵安裝 ─────────────────
+  interface PluginItem {
+    id: string
+    name: string
+    installed: boolean
+    version: string
+    installable: boolean
+  }
+
+  const [plugins, setPlugins] = useState<PluginItem[]>([]);
+  const [pluginsLoading, setPluginsLoading] = useState(true);
+  const [pluginInstalling, setPluginInstalling] = useState<string | null>(null);
+  const [pluginLines, setPluginLines] = useState<string[]>([]);
+
+  const loadPlugins = useCallback(async () => {
+    setPluginsLoading(true);
+    try {
+      const response = await apiFetch("/api/plugins");
+      if (!response.ok) return;
+      const payload = await readJson<{ plugins?: PluginItem[] }>(response);
+      setPlugins(payload.plugins ?? []);
+    } catch {
+      // 讀取失敗不影響其他設定
+    } finally {
+      setPluginsLoading(false);
+    }
+  }, []);
+
+  const installPlugin = useCallback(async (plugin: PluginItem) => {
+    if (pluginInstalling) return;
+    const okToInstall = await confirm({
+      title: plugin.installed ? `更新 ${plugin.name}` : `安裝 ${plugin.name}`,
+      message: plugin.installed
+        ? "將從 AWS 官方網站下載最新版，並以官方安裝器 --update 升級 /usr/local 下的安裝。"
+        : "將從 AWS 官方網站下載 AWS CLI v2（linux）並以官方安裝器裝到 /usr/local（需以 root 運行服務）。完成後即可在「AWS CLI」頁使用。",
+      confirmLabel: plugin.installed ? "更新" : "安裝",
+    });
+    if (!okToInstall) return;
+    setPluginInstalling(plugin.id);
+    setPluginLines([`開始${plugin.installed ? "更新" : "安裝"} ${plugin.name}…`]);
+    try {
+      const response = await apiFetch(`/api/plugins/${plugin.id}/install`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const payload = await readDeploymentStream(
+        response,
+        {
+          onProgress: (_label, details) => {
+            if (typeof details?.message === "string" && details.message) {
+              setPluginLines(previous => [...previous, details.message as string]);
+            }
+          },
+          stageLabels: {},
+        },
+        { idleTimeoutMs: 300_000 },
+      );
+      const version = String(payload.version ?? "");
+      toast.success(version ? `${plugin.name} 已就緒：${version}` : `${plugin.name} 已就緒`);
+      setPluginLines(previous => [...previous, `完成：${version || "已安裝"}`]);
+      await loadPlugins();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "安裝失敗";
+      setPluginLines(previous => [...previous, `✗ ${message}`]);
+      toastDanger(message);
+    } finally {
+      setPluginInstalling(null);
+    }
+  }, [confirm, pluginInstalling, loadPlugins]);
 
   const loadCaptcha = useCallback(async () => {
     try {
@@ -519,12 +592,13 @@ export default function SettingsPage() {
       await loadDdns();
       await loadCaptcha();
       await loadProxies();
+      await loadPlugins();
     }
     void init();
     return () => {
       cancelled = true;
     };
-  }, [loadData, loadDdns, loadCaptcha, loadProxies]);
+  }, [loadData, loadDdns, loadCaptcha, loadProxies, loadPlugins]);
 
   async function addKey() {
     setSaving(true);
@@ -1185,6 +1259,84 @@ export default function SettingsPage() {
             )}
           </Card.Content>
         </Card>
+      </section>
+          </div>
+
+      {/* 插件：伺服器端工具的狀態與一鍵安裝 */}
+          <div className={activeTab === "plugins" ? "" : "hidden"}>
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Puzzle aria-hidden size={20} />
+            <h3 className="text-lg font-semibold">插件</h3>
+          </div>
+          <Button size="sm" variant="secondary" onPress={() => void loadPlugins()} isDisabled={pluginsLoading || pluginInstalling !== null}>
+            <RefreshCw aria-hidden size={16} />
+            重新檢查
+          </Button>
+        </div>
+
+        <p className="text-sm text-muted">
+          這裡管理伺服器上由控制台代為安裝的工具。安裝來源為官方發布管道，全程記錄在操作日誌。
+        </p>
+
+        {pluginsLoading ? (
+          <div className="flex py-8 text-sm text-muted">
+            <Loader2 aria-hidden size={16} className="mr-2 animate-spin" />檢查中...
+          </div>
+        ) : (
+          <Card className="min-w-0">
+            <Card.Content className="grid gap-4 p-6">
+              {plugins.map(plugin => (
+                <div key={plugin.id} className="grid gap-3 border-b pb-4 last:border-b-0 last:pb-0">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-base font-semibold">{plugin.name}</h4>
+                        {plugin.installed ? (
+                          <Chip variant="primary" size="sm">已安裝</Chip>
+                        ) : (
+                          <Chip variant="soft" size="sm">未安裝</Chip>
+                        )}
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-muted">{plugin.version || "—"}</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={plugin.installed ? "secondary" : "primary"}
+                      isDisabled={!plugin.installable || pluginInstalling !== null}
+                      onPress={() => void installPlugin(plugin)}
+                    >
+                      {pluginInstalling === plugin.id ? (
+                        <>
+                          <Loader2 aria-hidden size={16} className="animate-spin" />
+                          {plugin.installed ? "更新中…" : "安裝中…"}
+                        </>
+                      ) : plugin.installed ? (
+                        "更新"
+                      ) : (
+                        "安裝"
+                      )}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {plugin.id === "aws-cli"
+                      ? "AWS 官方 CLI v2，供「AWS CLI」頁面執行指令使用；未安裝時該頁無法執行。"
+                      : ""}
+                    {!plugin.installable && " 此伺服器平台不支援自動安裝，請手動安裝。"}
+                  </p>
+                  {pluginInstalling === plugin.id && pluginLines.length > 0 && (
+                    <div className="max-h-40 overflow-auto rounded-lg bg-zinc-950 p-3">
+                      <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-zinc-200">
+                        {pluginLines.join("\n")}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </Card.Content>
+          </Card>
+        )}
       </section>
           </div>
         </div>

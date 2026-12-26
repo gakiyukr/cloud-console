@@ -192,7 +192,7 @@ export default function AwsCliPage() {
               value={region}
               list="aws-cli-region-options"
               onChange={event => setRegion(event.target.value)}
-              isDisabled={running}
+              disabled={running}
             />
             <datalist id="aws-cli-region-options">
               {regionOptions.map(option => <option key={option} value={option} />)}
@@ -216,7 +216,7 @@ export default function AwsCliPage() {
               onKeyDown={event => {
                 if (event.key === "Enter" && !running) void run();
               }}
-              isDisabled={running}
+              disabled={running}
               aria-label="AWS CLI 指令"
             />
             <Button onPress={() => void run()} isDisabled={running || !command.trim()}>

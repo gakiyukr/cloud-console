@@ -188,6 +188,15 @@ func writeCLIOperationLog(s *Server, accountID int64, region, status string, det
 	})
 }
 
+// scanReaderLines 逐行讀取並回呼 emit；CLI 子進程與安裝器輸出共用。
+func scanReaderLines(reader io.Reader, emit func(string)) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		emit(scanner.Text())
+	}
+}
+
 // runAWSCLIProcess 執行 aws 子進程，逐行回呼 emit；回傳結束碼。
 func runAWSCLIProcess(ctx context.Context, env []string, dir string, args []string, emit func(string)) (int, error) {
 	cmd := exec.CommandContext(ctx, "aws", args...)
@@ -207,11 +216,7 @@ func runAWSCLIProcess(ctx context.Context, env []string, dir string, args []stri
 	var wg sync.WaitGroup
 	pump := func(reader io.Reader) {
 		defer wg.Done()
-		scanner := bufio.NewScanner(reader)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			emit(scanner.Text())
-		}
+		scanReaderLines(reader, emit)
 	}
 	wg.Add(2)
 	go pump(stdout)
