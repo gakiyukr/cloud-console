@@ -135,29 +135,6 @@ func serve(cfg appconfig.Config) {
 		log.Printf("阿里雲守護已啟動（guard home: %s）", guardHome)
 	}
 
-	proxyURLFor := func(proxyID *int64) (string, error) {
-		if proxyID == nil || *proxyID <= 0 {
-			return "", nil
-		}
-		proxy, err := store.GetProxy(conn, *proxyID)
-		if err != nil || proxy == nil {
-			return "", err
-		}
-		password := ""
-		if proxy.PasswordCiphertext != "" && proxy.PasswordIV != "" {
-			plain, err := appcrypto.Decrypt(key, proxy.PasswordCiphertext, proxy.PasswordIV, appcrypto.ProxyPasswordAAD)
-			if err != nil {
-				return "", err
-			}
-			password = string(plain)
-		}
-		target := &url.URL{Scheme: proxy.Protocol, Host: fmt.Sprintf("%s:%d", proxy.Host, proxy.Port)}
-		if proxy.Username != "" {
-			target.User = url.UserPassword(proxy.Username, password)
-		}
-		return target.String(), nil
-	}
-
 	handler := httpapi.New(httpapi.Deps{
 		DB:         conn,
 		Config:     cfg,
@@ -168,26 +145,17 @@ func serve(cfg appconfig.Config) {
 		Commit:     commit,
 		StartedAt:  time.Now(),
 		AWSFactory: func(ctx context.Context, account store.AWSAccount) (httpapi.AWSClient, error) {
-			plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
-			if err != nil {
-				return nil, err
-			}
-			var creds struct {
-				AccessKeyID     string `json:"accessKeyId"`
-				SecretAccessKey string `json:"secretAccessKey"`
-				SessionToken    string `json:"sessionToken"`
-			}
-			if err := json.Unmarshal(plain, &creds); err != nil {
-				return nil, err
-			}
-			proxyURL, err := proxyURLFor(account.ProxyID)
+			creds, err := awsCredentialFor(conn, key, account)
 			if err != nil {
 				return nil, err
 			}
 			return aws.New(ctx, aws.Credentials{
 				AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
-				SessionToken: creds.SessionToken, ProxyURL: proxyURL,
+				SessionToken: creds.SessionToken, ProxyURL: creds.ProxyURL,
 			})
+		},
+		AWSCredentialFactory: func(account store.AWSAccount) (httpapi.AWSCredentials, error) {
+			return awsCredentialFor(conn, key, account)
 		},
 		OCIFactory: func(account store.OCIAccount) (httpapi.OCIClient, error) {
 			plain, err := appcrypto.Decrypt(key, account.KeyCiphertext, account.KeyIV, appcrypto.OCIAAD)
@@ -200,7 +168,7 @@ func serve(cfg appconfig.Config) {
 			if err := json.Unmarshal(plain, &creds); err != nil {
 				return nil, err
 			}
-			proxyURL, err := proxyURLFor(account.ProxyID)
+			proxyURL, err := proxyURLFor(conn, key, account.ProxyID)
 			if err != nil {
 				return nil, err
 			}
@@ -377,8 +345,53 @@ version                     顯示版本
 `)
 }
 
-// 保留 sql 匯入給未來 migration 工具。
-var _ *sql.DB
+// awsCredentialFor 解密 AWS 帳號憑證並解析出口代理；SDK 與 CLI 子進程共用。
+func awsCredentialFor(conn *sql.DB, key []byte, account store.AWSAccount) (httpapi.AWSCredentials, error) {
+	plain, err := appcrypto.Decrypt(key, account.CredentialCiphertext, account.CredentialIV, appcrypto.AWSAAD)
+	if err != nil {
+		return httpapi.AWSCredentials{}, err
+	}
+	var creds struct {
+		AccessKeyID     string `json:"accessKeyId"`
+		SecretAccessKey string `json:"secretAccessKey"`
+		SessionToken    string `json:"sessionToken"`
+	}
+	if err := json.Unmarshal(plain, &creds); err != nil {
+		return httpapi.AWSCredentials{}, err
+	}
+	proxyURL, err := proxyURLFor(conn, key, account.ProxyID)
+	if err != nil {
+		return httpapi.AWSCredentials{}, err
+	}
+	return httpapi.AWSCredentials{
+		AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
+		SessionToken: creds.SessionToken, ProxyURL: proxyURL,
+	}, nil
+}
+
+// proxyURLFor 組出指定代理的連線字串（含解密後的代理密碼）。
+func proxyURLFor(conn *sql.DB, key []byte, proxyID *int64) (string, error) {
+	if proxyID == nil || *proxyID <= 0 {
+		return "", nil
+	}
+	proxy, err := store.GetProxy(conn, *proxyID)
+	if err != nil || proxy == nil {
+		return "", err
+	}
+	password := ""
+	if proxy.PasswordCiphertext != "" && proxy.PasswordIV != "" {
+		plain, err := appcrypto.Decrypt(key, proxy.PasswordCiphertext, proxy.PasswordIV, appcrypto.ProxyPasswordAAD)
+		if err != nil {
+			return "", err
+		}
+		password = string(plain)
+	}
+	target := &url.URL{Scheme: proxy.Protocol, Host: fmt.Sprintf("%s:%d", proxy.Host, proxy.Port)}
+	if proxy.Username != "" {
+		target.User = url.UserPassword(proxy.Username, password)
+	}
+	return target.String(), nil
+}
 
 // guardEnabled 讀取 ALIYUN_GUARD_ENABLED，預設啟用。
 func guardEnabled() bool {

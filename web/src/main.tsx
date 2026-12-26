@@ -14,6 +14,7 @@ import AliyunPage from './pages/Aliyun'
 import SharePage from './pages/Share'
 import ShareViewPage from './pages/ShareView'
 import SecurityGroupsPage from './pages/SecurityGroups'
+import AwsCliPage from './pages/AwsCli'
 import NetworkPage from './pages/Network'
 import ReservedIPsPage from './pages/ReservedIPs'
 import ObservabilityPage from './pages/Observability'
@@ -76,6 +77,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/aws/lightsail" element={<LightsailPage />} />
           <Route path="/aws/lightsail/new" element={<LightsailNewPage />} />
           <Route path="/aws/security-groups" element={<SecurityGroupsPage />} />
+          <Route path="/aws/cli" element={<AwsCliPage />} />
           <Route path="/aws/wavelength" element={<WavelengthPage />} />
           <Route path="/oci/instances" element={<InstancesPage />} />
           <Route path="/oci/instances/new" element={<InstancesNewPage />} />

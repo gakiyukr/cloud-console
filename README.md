@@ -8,6 +8,7 @@
 - **帳號**：AWS 與 OCI 帳號 CRUD，憑證以 AES-256-GCM 加密存 SQLite；AAD 沿用舊版 `aws-console-credentials:v1` / `oci-console-credentials:v1`，可直接解密既有 D1 密文。SSO（OIDC）設定可在 UI 編輯、測試 discovery／JWKS／client 認證並清除 `owner_sub` 鎖定；代理池支援 HTTP／HTTPS／SOCKS5 管理、連線測試（出口 IP／延遲）與帳號綁定（AWS／OCI SDK 請求皆實際套用）；AWS opt-in Region 可從帳號頁送出開通。
 - **DDNS**：Cloudflare 多域名（Token 加密）＋「前綴 → EC2 機器」綁定；新增綁定與換 IP 成功後自動建立／更新 A 記錄（DNS-only）。
 - **AWS**：EC2 與 Lightsail 機器清單、即時狀態、開機／關機／重啟／終止、公網 IP 更換（EC2 stop/start、Lightsail 靜態 IP 重配或 stop/start）、IPv6 開通（EC2 VPC／子網／路由／安全組完整流程＋重開機；Lightsail dualstack）。
+- **AWS CLI（網頁執行器）**：以帳號管理內儲存的憑證在伺服器執行 `aws` 子進程（不經 shell、環境白名單、工作目錄隔離），輸出以 SSE 即時串流回瀏覽器；每筆指令寫入操作日誌，`configure`／`sso` 子命令停用。部署前提：伺服器需安裝 AWS CLI v2，未安裝時頁面會提示。
 - **OCI**：執行個體清單（多帳號／多區域快取）、單台查詢、五種電源操作。
 - **Lightsail 防火牆**：列出規則、單條新增／編輯／刪除、一鍵全開（IPv4／IPv6）。
 - **分享連結**：管理對外公開的「一鍵換 IP」頁面；token 即憑證、冷卻時間、每日配額，支援 AWS EC2／Lightsail 與 OCI 執行個體（OCI 走臨時公網 IP 更換、保留 IP 拒絕；Lightsail 靜態 IP 會重新配置；皆為非同步任務）；可開啟 Cap／Turnstile／hCaptcha 人機驗證，訪客換 IP 前必須通過。

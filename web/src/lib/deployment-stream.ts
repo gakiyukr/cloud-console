@@ -18,6 +18,11 @@ export interface DeploymentStreamHandlers {
   stageLabels: Record<string, string>
 }
 
+export interface DeploymentStreamOptions {
+  /** 閒置逾時（毫秒）。部署流程預設 90 秒；長時間靜默的操作（如 AWS CLI 指令）可調大。 */
+  idleTimeoutMs?: number
+}
+
 /** 解析單一 SSE 事件區塊，回傳事件名稱與 JSON payload */
 function parseEventBlock(block: string): {
   eventName: string
@@ -35,6 +40,7 @@ function parseEventBlock(block: string): {
 export async function readDeploymentStream(
   response: Response,
   { onProgress, stageLabels }: DeploymentStreamHandlers,
+  options?: DeploymentStreamOptions,
 ): Promise<Record<string, unknown>> {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({})) as { error?: string };
@@ -54,6 +60,7 @@ export async function readDeploymentStream(
   let finalResult: Record<string, unknown> | null = null;
   let finalError = "";
   let timedOut = false;
+  const idleTimeoutMs = options?.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
 
   function processBlock(block: string) {
     const { eventName, payload } = parseEventBlock(block);
@@ -78,7 +85,7 @@ export async function readDeploymentStream(
       idleTimer = setTimeout(() => {
         timedOut = true;
         void source.cancel().catch(() => {});
-      }, STREAM_IDLE_TIMEOUT_MS);
+      }, idleTimeoutMs);
     };
 
     try {

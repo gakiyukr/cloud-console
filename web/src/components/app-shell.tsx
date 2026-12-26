@@ -19,6 +19,7 @@ import {
   Server,
   Shield,
   Settings,
+  TerminalSquare,
   Share2,
   Users,
   X,
@@ -50,6 +51,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/aws/ec2", label: "EC2", icon: Server },
       { href: "/aws/lightsail", label: "Lightsail", icon: Zap },
       { href: "/aws/security-groups", label: "防火牆", icon: Shield },
+      { href: "/aws/cli", label: "AWS CLI", icon: TerminalSquare },
     ],
   },
   {

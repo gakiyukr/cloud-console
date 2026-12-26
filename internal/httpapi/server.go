@@ -125,18 +125,27 @@ type OCIClient interface {
 	SetIAMNotificationRecipients(ctx context.Context, region string, recipients []string) ([]string, error)
 }
 
+// AWSCredentials 是解密後的 AWS 憑證（CLI 子進程以環境變數注入）。
+type AWSCredentials struct {
+	AccessKeyID     string
+	SecretAccessKey string
+	SessionToken    string
+	ProxyURL        string
+}
+
 // Deps 是伺服器依賴；測試可替換 factory。
 type Deps struct {
-	DB         *sql.DB
-	Config     config.Config
-	Key        []byte
-	Now        func() time.Time
-	GuardPaths guardconfig.Paths
-	Version    string
-	Commit     string
-	StartedAt  time.Time
-	AWSFactory func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
-	OCIFactory func(account store.OCIAccount) (OCIClient, error)
+	DB                   *sql.DB
+	Config               config.Config
+	Key                  []byte
+	Now                  func() time.Time
+	GuardPaths           guardconfig.Paths
+	Version              string
+	Commit               string
+	StartedAt            time.Time
+	AWSFactory           func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
+	AWSCredentialFactory func(account store.AWSAccount) (AWSCredentials, error)
+	OCIFactory           func(account store.OCIAccount) (OCIClient, error)
 }
 
 // Server 是 HTTP 處理器。
@@ -146,6 +155,9 @@ type Server struct {
 	shareMu   sync.Mutex
 	shareJobs map[string]*shareJob
 	systemMu  sync.Mutex
+	// cliMu 保護 SSE 寫入（stdout/stderr 兩個幫浦 goroutine 共用 stream）。
+	cliMu  sync.Mutex
+	cliSem chan struct{}
 }
 
 type sessionKey struct{}
@@ -155,7 +167,7 @@ func New(deps Deps) http.Handler {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	s := &Server{deps: deps, shareJobs: map[string]*shareJob{}}
+	s := &Server{deps: deps, shareJobs: map[string]*shareJob{}, cliSem: make(chan struct{}, 2)}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)
@@ -200,6 +212,8 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/accounts/{id}/regions/cache", s.mutation(s.handleAccountRegionsCacheRefresh))
 	mux.HandleFunc("POST /api/accounts/{id}/regions/enable", s.mutation(s.handleAccountRegionEnable))
 	mux.HandleFunc("GET /api/ec2/vpcs", s.protected(s.handleVPCs))
+	// AWS CLI 執行器：以儲存帳號憑證跑 aws 子進程，SSE 串流輸出。
+	mux.HandleFunc("POST /api/aws-cli", s.mutation(s.handleAWSCLI))
 	mux.HandleFunc("GET /api/ec2/instances", s.protected(s.handleEC2InstancesList))
 	mux.HandleFunc("GET /api/ec2/regions", s.protected(s.handleEC2RegionsList))
 	mux.HandleFunc("GET /api/ec2/os-options", s.protected(s.handleEC2OSOptions))
