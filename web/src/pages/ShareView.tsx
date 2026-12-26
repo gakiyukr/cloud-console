@@ -1,8 +1,9 @@
 'use client'
 
 // 訪客分享頁：列出連結綁定機器的名稱、即時狀態與公網 IP，
-// 每台機器一個「一鍵換 IP」按鈕，進度以 SSE 串流顯示。
-// 換 IP 為 stop → start，約需 1–2 分鐘且期間服務中斷；冷卻由伺服端
+// 每台機器一個「一鍵換 IP」按鈕。換 IP 為非同步任務：POST /rotate
+// 取得 jobId 後每 3 秒輪詢進度直到完成（AWS 為 stop → start，約需
+// 1–2 分鐘且期間服務中斷；OCI 為重新指派臨時公網 IP）；冷卻由伺服端
 // 按「連結×機器」強制，前端另以 cooldownUntil 倒數主動停用按鈕。
 // 後台啟用人機驗證時，需先通過 Cap widget（PoW）才能觸發換 IP；
 // 兌換憑證為一次性，每次更換後 widget 會重置待重新驗證。
@@ -15,24 +16,8 @@ import { Chip } from "@/components/chip";
 import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Modal } from "@heroui/react/modal";
-import { readDeploymentStream } from "@/lib/deployment-stream";
 import { readError, readJson, toastDanger } from "@/lib/api-client";
 import { stateBadgeVariant, stateLabel } from "@/lib/machine-display";
-
-// SSE stage 代碼 → 訪客可讀標籤（與後端 rotatePublicIp 的進度對齊）
-const STAGE_LABELS: Record<string, string> = {
-  pre_check: "確認執行個體狀態",
-  stopping: "停止執行個體",
-  waiting_stopped: "等待執行個體停止",
-  starting: "啟動執行個體",
-  started: "執行個體已重新啟動",
-  waiting_ip: "等待新公網 IP",
-  completed: "換 IP 完成",
-  lookup: "查詢現有公網 IP",
-  delete: "釋放／停止舊 IP",
-  create: "配置／啟動新 IP",
-  retry: "重新嘗試配置",
-};
 
 // Cap widget 以 CDN 載入；內建翻譯不含 zh-TW，
 // 以 11 個 data-cap-i18n-* 屬性明確指定介面文字。
@@ -302,10 +287,18 @@ interface ProgressEntry {
   message: string
 }
 
+// 換 IP 非同步任務的最終狀態（GET /api/share/{token}/job/{jobId}）。
+interface ShareJobResult {
+  status: "running" | "success" | "failure"
+  message: string
+  publicIp?: string
+  error?: string
+}
+
 export default function ShareView() {
   const params = useParams<{ token: string }>()
   const token = params.token || ""
-  const linkName = ""
+  const [linkName, setLinkName] = useState("")
   const [machines, setMachines] = useState<ShareMachine[]>([]);
   const [loading, setLoading] = useState(true);
   const [gone, setGone] = useState(false);
@@ -336,11 +329,13 @@ export default function ShareView() {
       throw new Error(await readError(response));
     }
     const payload = await readJson<{
+      link?: { name?: string };
       machines?: ShareMachine[];
       captchaEnabled?: boolean;
       captchaProviders?: CaptchaProviderInfo[];
       dailyUsage?: { limit: number; used: number } | null;
     }>(response);
+    setLinkName(String(payload.link?.name ?? ""));
     const rows = payload.machines || [];
     setMachines(rows);
     const providers = payload.captchaProviders || [];
@@ -399,6 +394,39 @@ export default function ShareView() {
     ]);
   }
 
+  /** 輪詢非同步換 IP 任務；後端單次任務最長 10 分鐘，超過即放棄輪詢。 */
+  function pollShareJob(jobId: string): Promise<ShareJobResult> {
+    return new Promise((resolve, reject) => {
+      const deadline = Date.now() + 11 * 60 * 1000;
+      const timer = setInterval(async () => {
+        try {
+          const response = await fetch(`${base}/job/${encodeURIComponent(jobId)}`);
+          if (!response.ok) {
+            // 任務可能已過期（伺服器重啟或超過保留期）：以機器狀態為準
+            clearInterval(timer);
+            reject(new Error("無法查詢任務進度，請稍後重新整理確認結果"));
+            return;
+          }
+          const job = await readJson<ShareJobResult>(response);
+          if (job.status === "running") {
+            if (Date.now() > deadline) {
+              clearInterval(timer);
+              reject(new Error("等待更換逾時，請稍後重新整理確認結果"));
+            }
+            return;
+          }
+          clearInterval(timer);
+          resolve(job);
+        } catch (error) {
+          if (Date.now() > deadline) {
+            clearInterval(timer);
+            reject(error instanceof Error ? error : new Error("輪詢任務進度失敗"));
+          }
+        }
+      }, 3000);
+    });
+  }
+
   async function rotateMachine(machine: ShareMachine, token?: string | null, provider?: string | null) {
     if (pendingKey !== null) return;
     if (captchaEnabled && !token) {
@@ -407,38 +435,41 @@ export default function ShareView() {
     }
     setPendingKey(machine.key);
     setProgress([]);
+    appendProgress("已送出更換請求，正在背景執行…");
     try {
       const response = await fetch(`${base}/rotate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(machine.ociTargetId != null ? { ociTargetId: machine.ociTargetId } : { machineId: machine.id }),
+          ...(machine.ociTargetId != null ? { ociTargetId: machine.ociTargetId } : { machineKey: machine.key }),
           ...(captchaEnabled && token ? { captchaToken: token, captchaProvider: provider || "cap" } : {}),
         }),
       });
       if (response.status === 429) {
-        const message = await readError(response);
-        if (message.includes("上限") && dailyUsage) {
+        const payload = await readJson<{ error?: string; cooldownUntil?: number }>(response)
+          .catch(() => ({}) as { error?: string; cooldownUntil?: number });
+        if (payload.error?.includes("上限") && dailyUsage) {
           setDailyUsage({ limit: dailyUsage.limit, used: dailyUsage.limit });
         }
+        if (typeof payload.cooldownUntil === "number") {
+          setCooldowns(previous => ({ ...previous, [machine.key]: payload.cooldownUntil as number }));
+        }
         // 冷卻／配額：伺服端未消費憑證，保留現有驗證結果以便之後重試
-        throw new Error(message);
+        throw new Error(payload.error || "此機器仍在冷卻中，請稍後再試");
       }
       if (!response.ok) {
         // 憑證無效或已使用等錯誤：狀態不明，重置 widget 以策安全
         resetWidget();
         throw new Error(await readError(response));
       }
-      // 終態：result 為成功、error 為失敗；串流中斷或逾時一律視為失敗
-      const result = await readDeploymentStream(response, {
-        onProgress: appendProgress,
-        stageLabels: STAGE_LABELS,
-      });
-      toast.success(String(result.message || "公網 IP 已更換"));
-      if (typeof result.cooldownUntil === "number") {
-        const resultKey = typeof result.key === "string" ? result.key : machine.key;
-        setCooldowns(previous => ({ ...previous, [resultKey]: result.cooldownUntil as number }));
+      const accepted = await readJson<{ jobId?: string }>(response);
+      if (!accepted.jobId) throw new Error("伺服器未回傳任務 ID");
+      const job = await pollShareJob(accepted.jobId);
+      if (job.status === "failure") {
+        throw new Error(job.error || job.message || "更換 IP 失敗");
       }
+      appendProgress(job.publicIp ? `新公網 IP：${job.publicIp}` : "已更換公網 IP");
+      toast.success("公網 IP 已更換");
       await loadMachines();
       resetWidget();
     } catch (error) {

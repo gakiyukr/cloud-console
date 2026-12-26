@@ -3,7 +3,7 @@
 // 機器總覽的共用邏輯：載入清單、電源操作、IPv6、終止、移除與確認對話框
 // 狀態。EC2 與 Lightsail 兩個頁面只負責各自的標題、統計卡與新增流程，
 // 其餘行為在此統一，避免兩份 300 行的重複程式碼各自漂移。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@heroui/react/toast";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
 import { readDeploymentStream } from "@/lib/deployment-stream";
@@ -42,6 +42,11 @@ export function useMachines(platform: Platform) {
   const [actionPendingId, setActionPendingId] = useState<number | null>(null);
   const [rebootIpPending, setRebootIpPending] = useState(false);
   const [ipv6Pending, setIpv6Pending] = useState(false);
+  // 頁面卸載後停止輪詢：離頁不再背景打 API，也不在別頁跳延遲 toast。
+  const aliveRef = useRef(true);
+  useEffect(() => () => {
+    aliveRef.current = false;
+  }, []);
 
   // 確認對話框：目標與開關分離保存，關閉動畫期間仍能顯示內容
   const [stopTarget, setStopTarget] = useState<MachineRow | null>(null);
@@ -107,7 +112,9 @@ export function useMachines(platform: Platform) {
     attempts = 40,
   ): Promise<void> {
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      if (!aliveRef.current) return;
       await new Promise(resolve => setTimeout(resolve, 3_000));
+      if (!aliveRef.current) return;
       try {
         const response = await apiFetch(`/api/machines?platform=${platform}`);
         if (!response.ok) continue;
@@ -120,7 +127,7 @@ export function useMachines(platform: Platform) {
         // 單次查詢失敗不中止整體輪詢
       }
     }
-    toastDanger("狀態更新逾時，請手動重新整理。");
+    if (aliveRef.current) toastDanger("狀態更新逾時，請手動重新整理。");
   }
 
   /** 直接執行的電源操作（start 不經確認；stop/reboot/terminate 先開對話框）。 */

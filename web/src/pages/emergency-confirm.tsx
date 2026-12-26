@@ -26,7 +26,14 @@ export function EmergencyConfirm() {
     }
   }, []);
 
-  const effectiveToken = token || manualToken.trim();
+  // 手動輸入可能是整條連結（placeholder 教學）或純 token；只取 # 之後的片段。
+  function extractManualToken(value: string): string {
+    const trimmed = value.trim();
+    const hashIndex = trimmed.lastIndexOf("#");
+    return hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() : trimmed;
+  }
+
+  const effectiveToken = token || extractManualToken(manualToken);
 
   async function confirmLogin() {
     if (submitting || done || !effectiveToken) {

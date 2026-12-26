@@ -269,8 +269,8 @@ export default function SettingsPage() {
           secret: form.secret.trim(),
         }),
       });
-      const payload = await readJson<{ message?: string }>(response);
       if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ message?: string }>(response);
       toast.success(payload.message || "設定已儲存");
       setProviderForms(previous => ({
         ...previous,
@@ -311,7 +311,7 @@ export default function SettingsPage() {
     setCaptchaToggling(true);
     try {
       const response = await apiFetch("/api/share-settings", {
-        method: "PATCH",
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ captchaEnabled: !captchaGlobalEnabled }),
       });
@@ -359,8 +359,8 @@ export default function SettingsPage() {
           zoneName: ddnsDomainForm.zoneName.trim(),
         }),
       });
-      const payload = await readJson<{ message?: string }>(response);
       if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ message?: string }>(response);
       toast.success(payload.message || "域名已新增");
       setDdnsDomainForm({ token: "", zoneName: "" });
       setDdnsDomainOpen(false);
@@ -404,8 +404,8 @@ export default function SettingsPage() {
           machineId: Number(ddnsBindingForm.machineId),
         }),
       });
-      const payload = await readJson<{ message?: string }>(response);
       if (!response.ok) throw new Error(await readError(response));
+      const payload = await readJson<{ message?: string }>(response);
       toast.success(payload.message || "前綴已綁定");
       setDdnsBindingForm({ domainId: "", prefix: "", machineId: "" });
       setDdnsBindingOpen(false);

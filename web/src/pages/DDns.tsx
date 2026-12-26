@@ -39,10 +39,11 @@ export default function DDnsPage() {
       if (!machineResp.ok) throw new Error(await readError(machineResp))
       const domainPayload = await readJson<{ domains: Domain[] }>(domainResp)
       const bindingPayload = await readJson<{ bindings: Binding[] }>(bindingResp)
-      const machinePayload = await readJson<{ machines: Machine[] }>(machineResp)
+      // /api/machines 回傳裸陣列（同 Settings/Share 頁的用法）
+      const machineList = await readJson<Machine[]>(machineResp)
       setDomains(domainPayload.domains ?? [])
       setBindings(bindingPayload.bindings ?? [])
-      setMachines((machinePayload.machines ?? []).filter(machine => machine.platform === 'ec2' && !machine.isWavelength))
+      setMachines(machineList.filter(machine => machine.platform === 'ec2' && !machine.isWavelength))
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : '載入 DDNS 設定失敗')
     } finally {

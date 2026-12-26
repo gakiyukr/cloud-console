@@ -90,6 +90,8 @@ export default function InstancesPage() {
   const [subscribedRegions, setSubscribedRegions] = useState<string[]>([]);
   const [regionFilter, setRegionFilter] = useState<string>("");
   const regionFilterRef = useRef<string>("");
+  // 帳號/區域快速切換時丟棄過期回應的序號
+  const loadSequenceRef = useRef(0);
   // 快取同步時間（列表預設讀 D1 快取，不每次呼叫 OCI）
   const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,6 +153,9 @@ export default function InstancesPage() {
   }, []);
 
   const loadInstances = useCallback(async (targetAccountId: string, page: string | null = null, filterRegion: string | null = null, refresh = false) => {
+    // 序號防護：快速切換帳號/區域時丟棄舊請求的慢回應，
+    // 避免畫面顯示 A 的機器、state 卻是 B 的帳號。
+    const sequence = ++loadSequenceRef.current;
     setLoading(true);
     try {
       const query = new URLSearchParams();
@@ -170,6 +175,7 @@ export default function InstancesPage() {
         cached?: boolean,
         cachedAt?: string | null,
       }>(response);
+      if (sequence !== loadSequenceRef.current) return;
       setInstances(payload.instances);
       setNextPage(payload.nextPage);
       setRegion(payload.region || "");
@@ -186,9 +192,10 @@ export default function InstancesPage() {
         }
       }
     } catch (error) {
+      if (sequence !== loadSequenceRef.current) return;
       toastDanger(error instanceof Error ? error.message : "載入執行個體失敗");
     } finally {
-      setLoading(false);
+      if (sequence === loadSequenceRef.current) setLoading(false);
     }
   }, []);
 
