@@ -19,6 +19,7 @@ import { useConfirm } from "@/components/confirm-provider";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { idTail, withDuplicateSuffix } from "@/lib/label-dedupe";
 import { truncateOcid } from "@/lib/ocid";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
@@ -613,12 +614,15 @@ export default function ReservedIpsPage() {
                 placeholder="先不綁定，稍後再指派"
                 options={[
                   { value: "", label: "先不綁定" },
-                  ...instances
-                    .filter(instance => !createRegion || instance.region === createRegion)
-                    .map(instance => ({
-                      value: instance.id,
-                      label: instance.displayName || instance.id,
-                    })),
+                  ...withDuplicateSuffix(
+                    instances
+                      .filter(instance => !createRegion || instance.region === createRegion)
+                      .map(instance => ({
+                        value: instance.id,
+                        label: instance.displayName || instance.id,
+                      })),
+                    option => idTail(option.value),
+                  ),
                 ]}
                 onChange={value => void handleCreateInstanceChange(value)}
               />
@@ -657,12 +661,15 @@ export default function ReservedIpsPage() {
                 placeholder="選擇執行個體自動填入"
                 options={[
                   { value: "", label: "手動輸入 Private IP" },
-                  ...instances
-                    .filter(instance => !attachTarget?.region || instance.region === attachTarget.region)
-                    .map(instance => ({
-                      value: instance.id,
-                      label: instance.displayName || instance.id,
-                    })),
+                  ...withDuplicateSuffix(
+                    instances
+                      .filter(instance => !attachTarget?.region || instance.region === attachTarget.region)
+                      .map(instance => ({
+                        value: instance.id,
+                        label: instance.displayName || instance.id,
+                      })),
+                    option => idTail(option.value),
+                  ),
                 ]}
                 onChange={value => void handleAttachInstanceChange(value)}
               />

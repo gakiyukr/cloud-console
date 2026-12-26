@@ -11,6 +11,7 @@ import { Chip } from "@/components/chip";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { idTail, withDuplicateSuffix } from "@/lib/label-dedupe";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
@@ -424,10 +425,13 @@ export default function ObservabilityPage() {
                 <CustomSelect
                   id="traffic-instance"
                   value={instanceId}
-                  options={instances.map(instance => ({
-                    value: instance.id,
-                    label: instance.displayName || instance.id,
-                  }))}
+                  options={withDuplicateSuffix(
+                    instances.map(instance => ({
+                      value: instance.id,
+                      label: instance.displayName || instance.id,
+                    })),
+                    option => idTail(option.value),
+                  )}
                   onChange={value => {
                     const selected = instances.find(instance => instance.id === value);
                     const targetRegion = selected?.region || "";

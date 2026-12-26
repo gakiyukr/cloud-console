@@ -14,6 +14,7 @@ import { FormModal } from "@/components/form-modal";
 import { NoSsr } from "@/components/no-ssr";
 import { Table } from "@/components/table-lazy";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { idTail, withDuplicateSuffix } from "@/lib/label-dedupe";
 import { ociRegionLabel } from "@/lib/oci-regions";
 import { CustomSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -943,7 +944,10 @@ export default function NetworkPage() {
               id="create-list-vcn"
               value={createListVcnId}
               placeholder="請選擇 VCN"
-              options={vcns.map(vcn => ({ value: vcn.id, label: vcn.name }))}
+              options={withDuplicateSuffix(
+                vcns.map(vcn => ({ value: vcn.id, label: vcn.name, cidr: vcn.cidrBlock })),
+                option => option.cidr || idTail(option.value),
+              )}
               onChange={setCreateListVcnId}
             />
           </div>

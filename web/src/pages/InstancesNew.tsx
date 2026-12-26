@@ -12,6 +12,7 @@ import { Button } from "@heroui/react/button";
 import { Card } from "@heroui/react/card";
 import { Chip } from "@/components/chip";
 import { apiFetch, readError, readJson, toastDanger } from "@/lib/api-client";
+import { idTail, withDuplicateSuffix } from "@/lib/label-dedupe";
 import { readDeploymentStream } from "@/lib/deployment-stream";
 import { sshKeyTypeLabel, type SshPublicKeyOption } from "@/lib/ssh-keys";
 import { CustomSelect } from "@/components/ui/select";
@@ -570,10 +571,13 @@ export default function NewInstancePage() {
                     value={compartmentId}
                     placeholder="使用帳號預設 compartment"
                     disabled={submitting || optionsLoading || (options?.compartments?.length || 0) <= 1}
-                    options={(options?.compartments || []).map(item => ({
-                      value: item.id,
-                      label: `${item.name}${item.isRoot ? "（根）" : ""}`,
-                    }))}
+                    options={withDuplicateSuffix(
+                      (options?.compartments || []).map(item => ({
+                        value: item.id,
+                        label: `${item.name}${item.isRoot ? "（根）" : ""}`,
+                      })),
+                      option => idTail(option.value),
+                    )}
                     onChange={setCompartmentId}
                   />
                   <p className="text-xs text-muted">建立到哪個區間；預設為帳號設定的 compartment。</p>
@@ -685,10 +689,13 @@ export default function NewInstancePage() {
                     value={effectiveImageId}
                     placeholder={imagesLoading ? "載入映像清單中..." : "請選擇映像"}
                     disabled={submitting || imagesLoading || variantList.length === 0}
-                    options={variantList.map(image => ({
-                      value: image.id,
-                      label: image.displayName,
-                    }))}
+                    options={withDuplicateSuffix(
+                      variantList.map(image => ({
+                        value: image.id,
+                        label: image.displayName,
+                      })),
+                      option => idTail(option.value),
+                    )}
                     onChange={setImageId}
                   />
                   {imagesLoading ? (
