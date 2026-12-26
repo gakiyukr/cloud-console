@@ -144,6 +144,20 @@ func (f *fakeAWS) PutLightsailFirewall(ctx context.Context, region, name string,
 	f.firewallRules = append([]aws.FirewallRule(nil), rules...)
 	return nil
 }
+func (f *fakeAWS) AddLightsailFirewallRule(ctx context.Context, region, name string, rule aws.FirewallRule) error {
+	rule.Key = aws.FirewallRuleKey(rule)
+	f.firewallRules = append(f.firewallRules, rule)
+	return nil
+}
+func (f *fakeAWS) RemoveLightsailFirewallRule(ctx context.Context, region, name string, rule aws.FirewallRule) error {
+	for i, item := range f.firewallRules {
+		if aws.FirewallRuleKey(item) == aws.FirewallRuleKey(rule) {
+			f.firewallRules = append(f.firewallRules[:i], f.firewallRules[i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
 func (f *fakeAWS) ListVPCs(ctx context.Context, region string) ([]aws.VPCOption, error) {
 	return []aws.VPCOption{{Value: "vpc-123", Label: "vpc-123（預設） 10.0.0.0/16", CIDRBlock: "10.0.0.0/16", IsDefault: true}}, nil
 }

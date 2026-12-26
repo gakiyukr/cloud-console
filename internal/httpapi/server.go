@@ -37,6 +37,8 @@ type AWSClient interface {
 	ListLightsailRegions(ctx context.Context) ([]string, error)
 	ListLightsailFirewall(ctx context.Context, region, name string) ([]aws.FirewallRule, bool, error)
 	PutLightsailFirewall(ctx context.Context, region, name string, rules []aws.FirewallRule) error
+	AddLightsailFirewallRule(ctx context.Context, region, name string, rule aws.FirewallRule) error
+	RemoveLightsailFirewallRule(ctx context.Context, region, name string, rule aws.FirewallRule) error
 	ListVPCs(ctx context.Context, region string) ([]aws.VPCOption, error)
 	ListSecurityGroups(ctx context.Context, region, vpcID string) ([]aws.SecurityGroup, error)
 	CreateSecurityGroup(ctx context.Context, region, vpcID, name, description string) (aws.SecurityGroup, error)

@@ -105,13 +105,9 @@ func (s *Server) handleFirewallRuleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	current, _, err := client.ListLightsailFirewall(r.Context(), machine.Region, machine.InstanceID)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "讀取防火牆規則失敗: "+err.Error())
-		return
-	}
-	current = append(current, rule)
-	if err := client.PutLightsailFirewall(r.Context(), machine.Region, machine.InstanceID, current); err != nil {
+	// 只開這一條（OpenInstancePublicPorts）：不做「讀全部再全量覆寫」，
+	// 避免漏讀既有規則時把它洗掉。
+	if err := client.AddLightsailFirewallRule(r.Context(), machine.Region, machine.InstanceID, rule); err != nil {
 		s.logFirewall(machine, "update-firewall", "failure", err.Error())
 		writeError(w, http.StatusBadGateway, "新增防火牆規則失敗: "+err.Error())
 		return
@@ -157,11 +153,17 @@ func (s *Server) handleFirewallRuleUpdate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	current = append(current[:index], current[index+1:]...)
-	current = append(current, next)
-	if err := client.PutLightsailFirewall(r.Context(), machine.Region, machine.InstanceID, current); err != nil {
+	// 編輯＝關舊開新，不動其他規則。
+	if err := client.RemoveLightsailFirewallRule(r.Context(), machine.Region, machine.InstanceID, current[index]); err != nil {
 		s.logFirewall(machine, "update-firewall", "failure", err.Error())
-		writeError(w, http.StatusBadGateway, "更新防火牆規則失敗: "+err.Error())
+		writeError(w, http.StatusBadGateway, "移除舊防火牆規則失敗: "+err.Error())
+		return
+	}
+	if err := client.AddLightsailFirewallRule(r.Context(), machine.Region, machine.InstanceID, next); err != nil {
+		// 新規則開啟失敗時盡力把舊規則加回，避免直接少一條開放規則。
+		_ = client.AddLightsailFirewallRule(r.Context(), machine.Region, machine.InstanceID, current[index])
+		s.logFirewall(machine, "update-firewall", "failure", err.Error())
+		writeError(w, http.StatusBadGateway, "新增更新後防火牆規則失敗（已嘗試恢復原規則）: "+err.Error())
 		return
 	}
 	nextKey := aws.FirewallRuleKey(next)
@@ -198,8 +200,8 @@ func (s *Server) handleFirewallRuleDelete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	deleted := current[found]
-	current = append(current[:found], current[found+1:]...)
-	if err := client.PutLightsailFirewall(r.Context(), machine.Region, machine.InstanceID, current); err != nil {
+	// 只關這一條（CloseInstancePublicPorts），不覆寫其他規則。
+	if err := client.RemoveLightsailFirewallRule(r.Context(), machine.Region, machine.InstanceID, deleted); err != nil {
 		s.logFirewall(machine, "update-firewall", "failure", err.Error())
 		writeError(w, http.StatusBadGateway, "刪除防火牆規則失敗: "+err.Error())
 		return

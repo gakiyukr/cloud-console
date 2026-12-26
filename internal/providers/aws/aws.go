@@ -314,50 +314,88 @@ func (p *Provider) ListLightsailFirewall(ctx context.Context, region, name strin
 	}
 	rules := make([]FirewallRule, 0, len(out.PortStates))
 	for _, state := range out.PortStates {
-		if state.State != "" && state.State != lightsailtypes.PortStateOpen {
+		rule, ok := lightsailFirewallRuleFromState(state)
+		if !ok {
 			continue
 		}
-		protocol := strings.ToLower(string(state.Protocol))
-		switch protocol {
-		case "tcp", "udp", "icmp", "icmpv6", "all":
-		default:
-			continue
-		}
-		rule := FirewallRule{
-			FromPort: state.FromPort, ToPort: state.ToPort, Protocol: protocol,
-			Cidrs: append([]string(nil), state.Cidrs...), IPv6Cidrs: append([]string(nil), state.Ipv6Cidrs...),
-			CidrListAliases: append([]string(nil), state.CidrListAliases...), State: string(state.State),
-		}
-		if rule.State == "" {
-			rule.State = "open"
-		}
-		rule.Key = FirewallRuleKey(rule)
 		rules = append(rules, rule)
 	}
 	return rules, ipv6, nil
 }
 
-// PutLightsailFirewall 以傳入規則完整取代目前公網入站規則。
+// lightsailFirewallRuleFromState 轉換單一 port state；AWS 對「全協定」
+// 回傳的 protocol 是 IANA 編號 "-1"（不是 "all"），必須映射回 "all"，
+// 否則一鍵全開的規則會被丟掉、UI 誤顯示「沒有任何允許規則」。
+func lightsailFirewallRuleFromState(state lightsailtypes.InstancePortState) (FirewallRule, bool) {
+	if state.State != "" && state.State != lightsailtypes.PortStateOpen {
+		return FirewallRule{}, false
+	}
+	protocol := strings.ToLower(string(state.Protocol))
+	if protocol == "-1" {
+		protocol = "all"
+	}
+	switch protocol {
+	case "tcp", "udp", "icmp", "icmpv6", "all":
+	default:
+		return FirewallRule{}, false
+	}
+	rule := FirewallRule{
+		FromPort: state.FromPort, ToPort: state.ToPort, Protocol: protocol,
+		Cidrs: append([]string(nil), state.Cidrs...), IPv6Cidrs: append([]string(nil), state.Ipv6Cidrs...),
+		CidrListAliases: append([]string(nil), state.CidrListAliases...), State: string(state.State),
+	}
+	if rule.State == "" {
+		rule.State = "open"
+	}
+	rule.Key = FirewallRuleKey(rule)
+	return rule, true
+}
+
+func firewallPortInfo(rule FirewallRule) lightsailtypes.PortInfo {
+	// API 接受 "all"（Lightsail API PortInfo 文件明列 tcp | all | udp | icmp | icmpv6）。
+	info := lightsailtypes.PortInfo{
+		FromPort: rule.FromPort, ToPort: rule.ToPort,
+		Protocol: lightsailtypes.NetworkProtocol(strings.ToLower(rule.Protocol)),
+	}
+	if len(rule.Cidrs) > 0 {
+		info.Cidrs = append([]string(nil), rule.Cidrs...)
+	}
+	if len(rule.IPv6Cidrs) > 0 {
+		info.Ipv6Cidrs = append([]string(nil), rule.IPv6Cidrs...)
+	}
+	if len(rule.CidrListAliases) > 0 {
+		info.CidrListAliases = append([]string(nil), rule.CidrListAliases...)
+	}
+	return info
+}
+
+// PutLightsailFirewall 以傳入規則完整取代目前公網入站規則（僅供一鍵全開使用）。
 func (p *Provider) PutLightsailFirewall(ctx context.Context, region, name string, rules []FirewallRule) error {
 	portInfos := make([]lightsailtypes.PortInfo, 0, len(rules))
 	for _, rule := range rules {
-		info := lightsailtypes.PortInfo{
-			FromPort: rule.FromPort, ToPort: rule.ToPort,
-			Protocol: lightsailtypes.NetworkProtocol(strings.ToLower(rule.Protocol)),
-		}
-		if len(rule.Cidrs) > 0 {
-			info.Cidrs = append([]string(nil), rule.Cidrs...)
-		}
-		if len(rule.IPv6Cidrs) > 0 {
-			info.Ipv6Cidrs = append([]string(nil), rule.IPv6Cidrs...)
-		}
-		if len(rule.CidrListAliases) > 0 {
-			info.CidrListAliases = append([]string(nil), rule.CidrListAliases...)
-		}
-		portInfos = append(portInfos, info)
+		portInfos = append(portInfos, firewallPortInfo(rule))
 	}
 	_, err := p.lightsailClient(region).PutInstancePublicPorts(ctx, &lightsail.PutInstancePublicPortsInput{
 		InstanceName: aws.String(name), PortInfos: portInfos,
+	})
+	return err
+}
+
+// AddLightsailFirewallRule 只開啟單一規則（OpenInstancePublicPorts），
+// 不影響其他已開放的規則——避免「先讀回再全量覆寫」因漏讀而洗掉既有規則。
+func (p *Provider) AddLightsailFirewallRule(ctx context.Context, region, name string, rule FirewallRule) error {
+	info := firewallPortInfo(rule)
+	_, err := p.lightsailClient(region).OpenInstancePublicPorts(ctx, &lightsail.OpenInstancePublicPortsInput{
+		InstanceName: aws.String(name), PortInfo: &info,
+	})
+	return err
+}
+
+// RemoveLightsailFirewallRule 只關閉單一規則（CloseInstancePublicPorts）。
+func (p *Provider) RemoveLightsailFirewallRule(ctx context.Context, region, name string, rule FirewallRule) error {
+	info := firewallPortInfo(rule)
+	_, err := p.lightsailClient(region).CloseInstancePublicPorts(ctx, &lightsail.CloseInstancePublicPortsInput{
+		InstanceName: aws.String(name), PortInfo: &info,
 	})
 	return err
 }
