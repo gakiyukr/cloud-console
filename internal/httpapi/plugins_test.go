@@ -22,6 +22,16 @@ func overridePluginDeps(t *testing.T, supported bool, detect func(context.Contex
 	})
 }
 
+func TestAWSCLIDownloadURL(t *testing.T) {
+	// 官方 v2 安裝包路徑；曾因拼成 /cli/awscli-cliv2-linux-*.zip 而 404。
+	if got := awscliDownloadURL("x86_64"); got != "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" {
+		t.Fatalf("x86_64 URL 不符: %s", got)
+	}
+	if got := awscliDownloadURL("aarch64"); got != "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" {
+		t.Fatalf("aarch64 URL 不符: %s", got)
+	}
+}
+
 func TestPluginsList(t *testing.T) {
 	overridePluginDeps(t, true,
 		func(context.Context) (bool, string) { return true, "aws-cli/2.22.35 Python/3.13.3" },

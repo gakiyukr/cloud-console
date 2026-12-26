@@ -20,7 +20,13 @@ import (
 	"github.com/gakiyukr/cloud-console/internal/store"
 )
 
-const awscliDownloadBase = "https://awscli.amazonaws.com/cli/"
+// AWS CLI v2 官方下載路徑（https://awscli.amazonaws.com/awscli-exe-linux-<arch>.zip）。
+const awscliDownloadBase = "https://awscli.amazonaws.com/"
+
+// awscliDownloadURL 回傳指定架構（x86_64／aarch64）的官方安裝包 URL。
+func awscliDownloadURL(arch string) string {
+	return awscliDownloadBase + "awscli-exe-linux-" + arch + ".zip"
+}
 
 // 測試可覆寫：偵測、平台支援判定與安裝步驟。
 var (
@@ -201,7 +207,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 func downloadAWSCLIZip(ctx context.Context, arch, zipPath string, emit func(string)) error {
-	url := awscliDownloadBase + "awscli-cliv2-linux-" + arch + ".zip"
+	url := awscliDownloadURL(arch)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
