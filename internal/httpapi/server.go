@@ -155,9 +155,18 @@ type Server struct {
 	shareMu   sync.Mutex
 	shareJobs map[string]*shareJob
 	systemMu  sync.Mutex
+	// 公開分享頁的每 IP 速率限制（保護後端雲 API 呼叫不被匿名轟炸）。
+	shareRateMu  sync.Mutex
+	shareRateMap map[string]shareRateWindow
 	// cliMu 保護 SSE 寫入（stdout/stderr 兩個幫浦 goroutine 共用 stream）。
 	cliMu  sync.Mutex
 	cliSem chan struct{}
+}
+
+// shareRateWindow 是單一 IP 的滑動分鐘計數。
+type shareRateWindow struct {
+	start time.Time
+	count int
 }
 
 type sessionKey struct{}
@@ -167,7 +176,10 @@ func New(deps Deps) http.Handler {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	s := &Server{deps: deps, shareJobs: map[string]*shareJob{}, cliSem: make(chan struct{}, 2)}
+	s := &Server{
+		deps: deps, shareJobs: map[string]*shareJob{}, cliSem: make(chan struct{}, 2),
+		shareRateMap: map[string]shareRateWindow{},
+	}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)

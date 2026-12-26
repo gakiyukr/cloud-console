@@ -51,9 +51,13 @@ func (p *Provider) RotateEC2PublicIP(ctx context.Context, region, instanceID str
 	if _, err := client.StopInstances(ctx, &ec2.StopInstancesInput{InstanceIds: []string{instanceID}}); err != nil {
 		return nil, fmt.Errorf("停止執行個體失敗: %w", err)
 	}
+	// 大記憶體／Windows 實例的停止常超過一分鐘；最多等 200 秒，
+	// 等待期間尊重 ctx 取消（客戶端斷線即停止輪詢）。
 	stopped := false
-	for attempt := 0; attempt < 20; attempt++ {
-		time.Sleep(3 * time.Second)
+	for attempt := 0; attempt < 40; attempt++ {
+		if err := pauseContext(ctx, 5*time.Second); err != nil {
+			return nil, fmt.Errorf("等待執行個體停止時取消: %w", err)
+		}
 		instance, err := describeEC2Instance(ctx, client, instanceID)
 		if err == nil && instance.State != nil && instance.State.Name == ec2types.InstanceStateNameStopped {
 			stopped = true
@@ -61,8 +65,12 @@ func (p *Provider) RotateEC2PublicIP(ctx context.Context, region, instanceID str
 		}
 	}
 	if !stopped {
-		_, _ = client.StartInstances(ctx, &ec2.StartInstancesInput{InstanceIds: []string{instanceID}})
-		return nil, fmt.Errorf("等待執行個體停止逾時；已送出恢復啟動請求，請確認狀態")
+		// 恢復啟動可能被拒（實例仍在 stopping）；兩種結果都如實回報，
+		// 不可以在啟動失敗時宣稱「已送出恢復啟動請求」。
+		if _, startErr := client.StartInstances(ctx, &ec2.StartInstancesInput{InstanceIds: []string{instanceID}}); startErr != nil {
+			return nil, fmt.Errorf("等待執行個體停止逾時（200 秒），且恢復啟動失敗（%v）；實例可能仍在停止中，請稍後確認狀態", startErr)
+		}
+		return nil, fmt.Errorf("等待執行個體停止逾時（200 秒）；已送出恢復啟動請求，實例可能仍在停止程序中，請稍後確認狀態")
 	}
 	if _, err := client.StartInstances(ctx, &ec2.StartInstancesInput{InstanceIds: []string{instanceID}}); err != nil {
 		return nil, fmt.Errorf("啟動執行個體失敗: %w", err)
@@ -70,8 +78,10 @@ func (p *Provider) RotateEC2PublicIP(ctx context.Context, region, instanceID str
 
 	outcome := &RotateIPOutcome{PreviousIP: previousIP, Method: "stop-start", Warnings: []string{}}
 	newIP := ""
-	for attempt := 0; attempt < 20; attempt++ {
-		time.Sleep(3 * time.Second)
+	for attempt := 0; attempt < 24; attempt++ {
+		if err := pauseContext(ctx, 5*time.Second); err != nil {
+			return outcome, fmt.Errorf("等待新公網 IP 時取消: %w", err)
+		}
 		instance, err := describeEC2Instance(ctx, client, instanceID)
 		if err != nil {
 			continue
@@ -291,4 +301,16 @@ func (p *Provider) RotateEC2IPv6(ctx context.Context, region, instanceID string)
 		}
 	}
 	return previous, "", fmt.Errorf("位址已重新指派，但尚未取得新 IPv6，請稍後重新整理")
+}
+
+// pauseContext 等待指定時間，但可被 ctx 取消中斷（取代無視取消的 time.Sleep）。
+func pauseContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

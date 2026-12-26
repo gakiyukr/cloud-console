@@ -208,9 +208,14 @@ func HandleCallback(ctx context.Context, conn *sql.DB, cfg *OIDCConfig, baseURL 
 		EmailVerified bool   `json:"email_verified"`
 		PreferredName string `json:"preferred_username"`
 		Name          string `json:"name"`
+		Nonce         string `json:"nonce"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("id_token claims 解析失敗: %w", err)
+	}
+	// go-oidc 的 Verifier 不檢查 nonce；比對 StartOIDC 產生的值以防 id_token 重放。
+	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1 {
+		return nil, fmt.Errorf("id_token nonce 不符")
 	}
 	if !claims.EmailVerified {
 		return nil, fmt.Errorf("email 未驗證")

@@ -79,3 +79,19 @@ func OwnerEmail(conn *sql.DB) string {
 	}
 	return allowed
 }
+
+// PurgeExpired 清理過期的 session／OIDC state／應急 token；
+// 保留 7 天寬限期內的紀錄供排查（這些表原本只進不出，長期運行會無限增長）。
+func PurgeExpired(conn *sql.DB, now time.Time) error {
+	cutoff := now.Add(-7 * 24 * time.Hour).UnixMilli()
+	for _, statement := range []string{
+		`DELETE FROM auth_sessions WHERE expires_at < ?`,
+		`DELETE FROM oidc_auth_states WHERE expires_at < ?`,
+		`DELETE FROM emergency_login_tokens WHERE expires_at < ?`,
+	} {
+		if _, err := conn.Exec(statement, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
+}

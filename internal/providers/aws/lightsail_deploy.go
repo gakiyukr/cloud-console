@@ -117,7 +117,10 @@ func (p *Provider) DeployLightsail(ctx context.Context, region, blueprintID, bun
 		}
 	}
 	if instance == nil || instance.State == nil || aws.ToString(instance.State.Name) != "running" {
-		return nil, fmt.Errorf("等待 Lightsail 執行個體 running 逾時")
+		// 實例已建立且持續計費：回傳部分結果（比照 DeployEC2 的逾時處理），
+		// 讓 handler 註冊機器，避免產生主控台看不到的孤兒實例。
+		result.Warnings = append(result.Warnings, "等待 running 逾時，實例仍在初始化；請稍後重新整理確認狀態")
+		return result, nil
 	}
 	result.PublicIP = aws.ToString(instance.PublicIpAddress)
 	if len(instance.Ipv6Addresses) > 0 {

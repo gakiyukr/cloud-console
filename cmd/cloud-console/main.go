@@ -135,6 +135,26 @@ func serve(cfg appconfig.Config) {
 		log.Printf("阿里雲守護已啟動（guard home: %s）", guardHome)
 	}
 
+	// 過期 session／OIDC state／應急 token 的例行清理（每小時；保留 7 天寬限期）。
+	go func() {
+		cleanup := func() {
+			if err := auth.PurgeExpired(conn, time.Now()); err != nil {
+				log.Printf("清理過期憑證失敗: %v", err)
+			}
+		}
+		cleanup()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanup()
+			}
+		}
+	}()
+
 	handler := httpapi.New(httpapi.Deps{
 		DB:         conn,
 		Config:     cfg,

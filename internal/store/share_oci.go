@@ -57,6 +57,12 @@ func ReplaceShareOCITargets(conn *sql.DB, linkID int64, targets []ShareOCITarget
 	return tx.Commit()
 }
 
+// ClearShareOCITargetCooldown 退還 OCI 目標的冷卻（換 IP 失敗時呼叫）。
+func ClearShareOCITargetCooldown(conn *sql.DB, targetID int64) error {
+	_, err := conn.Exec(`UPDATE share_link_oci_targets SET last_triggered_at = NULL WHERE id = ?`, targetID)
+	return err
+}
+
 // ClaimShareOCITargetCooldown 原子搶取 OCI 目標的冷卻鎖。
 func ClaimShareOCITargetCooldown(conn *sql.DB, targetID int64, cooldownMS int64, nowMS int64) (bool, error) {
 	result, err := conn.Exec(`UPDATE share_link_oci_targets SET last_triggered_at = ?

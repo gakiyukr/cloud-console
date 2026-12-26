@@ -940,6 +940,13 @@ func ClaimShareCooldown(conn *sql.DB, linkID, machineID int64, cooldown time.Dur
 	return rows > 0, nil
 }
 
+// ClearShareCooldown 退還「連結×機器」冷卻（換 IP 失敗時呼叫，讓訪客可立即重試）。
+func ClearShareCooldown(conn *sql.DB, linkID, machineID int64) error {
+	_, err := conn.Exec(`UPDATE share_link_machines SET last_triggered_at = NULL
+		WHERE share_link_id = ? AND machine_id = ?`, linkID, machineID)
+	return err
+}
+
 // ClaimShareDailyQuota 原子增加當日次數；limit=0 表示不限。
 func ClaimShareDailyQuota(conn *sql.DB, linkID int64, day string, limit int) (bool, int, error) {
 	if limit <= 0 {

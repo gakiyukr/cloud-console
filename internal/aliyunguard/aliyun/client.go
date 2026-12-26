@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+
+	"github.com/gakiyukr/cloud-console/internal/aliyunguard/redact"
 	"strings"
 	"time"
 )
@@ -99,7 +101,8 @@ func (c *Client) Call(action string, params map[string]string) (map[string]any, 
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		// 簽名 URL 的 query 含 AccessKeyId，傳輸錯誤不得原樣外流。
+		return nil, redact.Error(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

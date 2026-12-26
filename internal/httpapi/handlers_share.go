@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gakiyukr/cloud-console/internal/auth"
 	"github.com/gakiyukr/cloud-console/internal/store"
 )
 
@@ -231,6 +232,10 @@ func (s *Server) handleShareLinkDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
+	if !s.shareRateAllow(auth.ClientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "請求過於頻繁，請稍後再試。")
+		return
+	}
 	link, err := store.GetShareLinkByToken(s.deps.DB, r.PathValue("token"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "讀取分享連結失敗")
@@ -286,9 +291,14 @@ func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = target.InstanceID
 		}
+		// 與 AWS 機器同一語意：cooldownUntil = 最後觸發時間＋冷卻毫秒（絕對到期時間）。
+		var ociCooldownUntil any
+		if cooldownMs > 0 && target.LastTriggeredAt != nil {
+			ociCooldownUntil = *target.LastTriggeredAt + cooldownMs
+		}
 		machines = append(machines, map[string]any{
 			"key": fmt.Sprintf("oci:%d", target.ID), "id": target.ID, "name": name,
-			"state": state, "publicIpAddress": ip, "cooldownUntil": target.LastTriggeredAt,
+			"state": state, "publicIpAddress": ip, "cooldownUntil": ociCooldownUntil,
 			"ociTargetId": target.ID,
 		})
 	}
@@ -311,6 +321,10 @@ func (s *Server) handleShareMachines(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
+	if !s.shareRateAllow(auth.ClientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "請求過於頻繁，請稍後再試。")
+		return
+	}
 	link, err := store.GetShareLinkByToken(s.deps.DB, r.PathValue("token"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "讀取分享連結失敗")
@@ -355,7 +369,7 @@ func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
 			ok, err := store.ClaimShareOCITargetCooldown(s.deps.DB, ociTarget.ID,
 				int64(time.Duration(link.CooldownMinutes)*time.Minute/time.Millisecond), now.UnixMilli())
 			if err != nil || !ok {
-				writeError(w, http.StatusTooManyRequests, "此機器仍在冷卻中，請稍後再試。")
+				writeCooldownError(w, r, link, ociTarget.LastTriggeredAt)
 				return
 			}
 		}
@@ -394,7 +408,7 @@ func (s *Server) handleShareRotate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusTooManyRequests, "此機器仍在冷卻中，請稍後再試。")
+			writeCooldownError(w, r, link, target.LastTriggeredAt)
 			return
 		}
 	}
@@ -441,7 +455,7 @@ func (s *Server) startShareJob(link *store.ShareLink, machine *store.Machine) st
 	s.shareMu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), shareJobTimeout)
 		defer cancel()
 		before, after, ip, err := s.rotateMachineIP(ctx, machine)
 		finished := s.now().Format(time.RFC3339)
@@ -454,6 +468,8 @@ func (s *Server) startShareJob(link *store.ShareLink, machine *store.Machine) st
 			job.Status = "failure"
 			job.Message = "更換 IP 失敗"
 			job.Error = err.Error()
+			// 失敗退還冷卻，讓訪客可立即重試（每日配額仍計一次）。
+			_ = store.ClearShareCooldown(s.deps.DB, link.ID, machine.ID)
 		} else {
 			job.Status = "success"
 			job.Message = "已更換公網 IP"
@@ -484,6 +500,43 @@ func (s *Server) pruneShareJobsLocked(now time.Time) {
 			delete(s.shareJobs, id)
 		}
 	}
+}
+
+// writeCooldownError 回 429 並附帶冷卻到期時間，讓前端能即時停用按鈕。
+func writeCooldownError(w http.ResponseWriter, r *http.Request, link *store.ShareLink, lastTriggered *int64) {
+	body := map[string]any{"error": "此機器仍在冷卻中，請稍後再試。"}
+	if link.CooldownMinutes > 0 && lastTriggered != nil {
+		body["cooldownUntil"] = *lastTriggered + int64(link.CooldownMinutes)*60_000
+	}
+	writeJSON(w, http.StatusTooManyRequests, body)
+}
+
+// 公開分享頁的每 IP 速率限制：shareRateLimit 次／分鐘（測試可調低）。
+var (
+	shareRateLimit      = 60
+	shareRateWindowLen  = time.Minute
+	shareRecoveryBudget = 2 * time.Minute
+	shareJobTimeout     = 10 * time.Minute
+)
+
+// shareRateAllow 以滑動分鐘視窗計數；同時順手清理過期視窗避免 map 無限成長。
+func (s *Server) shareRateAllow(ip string) bool {
+	now := s.now()
+	s.shareRateMu.Lock()
+	defer s.shareRateMu.Unlock()
+	for key, window := range s.shareRateMap {
+		if now.Sub(window.start) > 2*shareRateWindowLen {
+			delete(s.shareRateMap, key)
+		}
+	}
+	window, ok := s.shareRateMap[ip]
+	if !ok || now.Sub(window.start) >= shareRateWindowLen {
+		s.shareRateMap[ip] = shareRateWindow{start: now, count: 1}
+		return true
+	}
+	window.count++
+	s.shareRateMap[ip] = window
+	return window.count <= shareRateLimit
 }
 
 func (s *Server) publicMachineStatus(ctx context.Context, machine *store.Machine) (string, string) {
@@ -549,6 +602,9 @@ func (s *Server) rotateMachineIP(ctx context.Context, machine *store.Machine) (s
 		}
 	}
 	if err := waitForMachineState(ctx, client, machine, "stopped"); err != nil {
+		// 停止等待逾時時機器可能停在 stopping／stopped：盡力拉回 running，
+		// 避免分享頁的換 IP 失敗把訪客的機器留在關機狀態。
+		s.recoverMachineStart(client, machine)
 		return before, "", "", err
 	}
 	if machine.Platform == "lightsail" {
@@ -557,9 +613,11 @@ func (s *Server) rotateMachineIP(ctx context.Context, machine *store.Machine) (s
 		err = client.EC2Action(ctx, machine.Region, machine.InstanceID, "start")
 	}
 	if err != nil {
+		s.recoverMachineStart(client, machine)
 		return before, "stopped", "", err
 	}
 	if err := waitForMachineState(ctx, client, machine, "running"); err != nil {
+		s.recoverMachineStart(client, machine)
 		return before, "", "", err
 	}
 	after, ip, err := machineStatus(ctx, client, machine)
@@ -567,6 +625,23 @@ func (s *Server) rotateMachineIP(ctx context.Context, machine *store.Machine) (s
 		return before, after, "", err
 	}
 	return before, after, ip, nil
+}
+
+// recoverMachineStart 是換 IP 失敗路徑的補救：以獨立於原請求的 2 分鐘
+// 期限，確認狀態後盡力把機器開回 running；任何錯誤都吞掉（僅盡力而為）。
+func (s *Server) recoverMachineStart(client AWSClient, machine *store.Machine) {
+	ctx, cancel := context.WithTimeout(context.Background(), shareRecoveryBudget)
+	defer cancel()
+	state, _, err := machineStatus(ctx, client, machine)
+	if err != nil || state == "running" {
+		return
+	}
+	if machine.Platform == "lightsail" {
+		_ = client.LightsailAction(ctx, machine.Region, machine.InstanceID, "start")
+	} else {
+		_ = client.EC2Action(ctx, machine.Region, machine.InstanceID, "start")
+	}
+	_ = waitForMachineState(ctx, client, machine, "running")
 }
 
 func waitForMachineState(ctx context.Context, client AWSClient, machine *store.Machine, target string) error {
@@ -606,7 +681,7 @@ func (s *Server) startShareOCIJob(link *store.ShareLink, target *store.ShareOCIT
 	s.shareMu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), shareJobTimeout)
 		defer cancel()
 		before, after, ip, err := s.rotateOCITargetIP(ctx, target)
 		finished := s.now().Format(time.RFC3339)
@@ -614,6 +689,8 @@ func (s *Server) startShareOCIJob(link *store.ShareLink, target *store.ShareOCIT
 		job.Before, job.After, job.PublicIP, job.FinishedAt = before, after, ip, &finished
 		if err != nil {
 			job.Status, job.Message, job.Error = "failure", "更換 IP 失敗", err.Error()
+			// 失敗退還冷卻，讓訪客可立即重試（每日配額仍計一次）。
+			_ = store.ClearShareOCITargetCooldown(s.deps.DB, target.ID)
 		} else {
 			job.Status, job.Message = "success", "已更換公網 IP"
 		}

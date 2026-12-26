@@ -223,7 +223,7 @@ func waitForCloudInit(ctx context.Context, client *ec2.Client, instanceID string
 					raw = string(decoded)
 				}
 			}
-			if strings.Contains(raw, "WAVELENGTH_CLOUD_INIT_DONE") {
+			if strings.Contains(raw, cloudInitDoneMarker) {
 				return true
 			}
 		}
@@ -374,6 +374,10 @@ func ensureDeploySecurityGroup(ctx context.Context, client *ec2.Client, vpcID st
 	return groupID, nil
 }
 
+// cloudInitDoneMarker 是部署 user-data 完成後 echo 到 console 的標記，
+// DeployEC2 以 GetConsoleOutput 掃描它判斷 cloud-init 完成（對應舊 JS 版）。
+const cloudInitDoneMarker = "WAVELENGTH_CLOUD_INIT_DONE"
+
 func buildDeployCloudInit(credential Credential) string {
 	if credential.Type == "ssh_key" && len(credential.Keys) > 0 {
 		var keys strings.Builder
@@ -388,7 +392,8 @@ func buildDeployCloudInit(credential Credential) string {
 			"  - chmod 700 /root/.ssh\n" +
 			"  - sed -i 's/^#*PermitRootLogin.*/PermitRootLogin without-password/' /etc/ssh/sshd_config\n" +
 			"  - sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config\n" +
-			"  - systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || rc-service sshd restart\n"
+			"  - systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || rc-service sshd restart\n" +
+			"  - echo " + cloudInitDoneMarker + " >/dev/console\n"
 	}
 	password := strings.ReplaceAll(credential.Password, "\"", "\\\"")
 	return "#cloud-config\n\n" +
@@ -398,5 +403,6 @@ func buildDeployCloudInit(credential Credential) string {
 		"  - passwd -u root\n" +
 		"  - sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config\n" +
 		"  - sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config\n" +
-		"  - systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || rc-service sshd restart\n"
+		"  - systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || rc-service sshd restart\n" +
+		"  - echo " + cloudInitDoneMarker + " >/dev/console\n"
 }

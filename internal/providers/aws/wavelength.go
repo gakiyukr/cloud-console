@@ -433,7 +433,9 @@ func (p *Provider) DeployWavelengthForwarder(ctx context.Context, region, zone, 
 		}
 	}
 	if result.PublicIP == "" {
-		return nil, fmt.Errorf("等待 forwarder 取得公網 IP 逾時")
+		// forwarder 已建立且持續計費：回傳部分結果而非 error，
+		// 避免產生主控台看不到的孤兒實例（實例 ID 一併回報方便處置）。
+		return result, fmt.Errorf("等待 forwarder（%s）取得公網 IP 逾時；實例已建立，請稍後確認狀態", forwarderID)
 	}
 	result.SSHCommand = fmt.Sprintf("ssh -p %d root@%s", listenPort, result.PublicDNS)
 	report("completed", "forwarder 部署完成")

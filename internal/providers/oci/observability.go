@@ -54,11 +54,11 @@ func (p *Provider) GetTrafficData(ctx context.Context, region, compartment, vnic
 		}
 		return points, nil
 	}
-	inbound, err := query("VnicToNetworkBytes")
+	inbound, err := query("VnicFromNetworkBytes")
 	if err != nil {
 		return nil, err
 	}
-	outbound, err := query("VnicFromNetworkBytes")
+	outbound, err := query("VnicToNetworkBytes")
 	if err != nil {
 		return nil, err
 	}
@@ -112,11 +112,11 @@ func (p *Provider) GetMonthlyTraffic(ctx context.Context, region, compartment, v
 		}
 		return sum, nil
 	}
-	inbound, err := total("VnicToNetworkBytes")
+	inbound, err := total("VnicFromNetworkBytes")
 	if err != nil {
 		return 0, 0, err
 	}
-	outbound, err := total("VnicFromNetworkBytes")
+	outbound, err := total("VnicToNetworkBytes")
 	if err != nil {
 		return 0, 0, err
 	}

@@ -31,6 +31,7 @@ import (
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/guard"
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/notify"
+	"github.com/gakiyukr/cloud-console/internal/aliyunguard/redact"
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/state"
 )
 
@@ -395,7 +396,8 @@ func (s *service) tgAPI(tg map[string]any, method string, payload map[string]any
 		}
 		resp, err := client.Post(base+"/bot"+token+"/"+method, "application/json", strings.NewReader(string(raw)))
 		if err != nil {
-			return nil, err
+			// URL 內含 bot token，傳輸錯誤不得原樣帶進日誌。
+			return nil, redact.Error(err)
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
@@ -427,7 +429,8 @@ func (s *service) tgAPIRaw(tg map[string]any, method string, payload map[string]
 	}
 	resp, err := client.Post(base+"/bot"+token+"/"+method, "application/json", strings.NewReader(string(raw)))
 	if err != nil {
-		return nil, err
+		// URL 內含 bot token，傳輸錯誤不得原樣帶進日誌。
+		return nil, redact.Error(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -938,10 +941,12 @@ func (s *service) saveScheduleTimes(instanceID, startTime, stopTime string) erro
 	}
 	user := config.Users(cfg)[index]
 	schedule := guard.GetScheduleConfig(user)
+	// 保留 timezone：面板與指紋都把它視為一等欄位，覆寫時不可丟失。
 	user["schedule"] = map[string]any{
 		"enabled":    schedule["enabled"],
 		"start_time": startTime,
 		"stop_time":  stopTime,
+		"timezone":   schedule["timezone"],
 	}
 	if err := config.Save(s.paths.Config, cfg); err != nil {
 		return fmt.Errorf("配置写入失败: %v", err)
@@ -1006,6 +1011,7 @@ func (s *service) setScheduleEnabled(cfg map[string]any, chatID, userID int64, i
 		"enabled":    enabled,
 		"start_time": schedule["start_time"],
 		"stop_time":  schedule["stop_time"],
+		"timezone":   schedule["timezone"],
 	}
 	if err := config.Save(s.paths.Config, cfgData); err != nil {
 		return fmt.Errorf("配置写入失败: %v", err)

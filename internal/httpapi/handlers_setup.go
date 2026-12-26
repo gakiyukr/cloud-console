@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -15,7 +16,8 @@ func (s *Server) setupAuthorized(w http.ResponseWriter, r *http.Request) bool {
 		})
 		return false
 	}
-	if strings.TrimSpace(r.Header.Get("X-Setup-Token")) != s.deps.Config.SetupToken {
+	provided := strings.TrimSpace(r.Header.Get("X-Setup-Token"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(s.deps.Config.SetupToken)) != 1 {
 		writeError(w, http.StatusForbidden, "Setup Token 無效。")
 		return false
 	}

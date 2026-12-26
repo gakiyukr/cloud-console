@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
+	"github.com/gakiyukr/cloud-console/internal/aliyunguard/redact"
 )
 
 // SendMessageFunc 為套件級函式變數：測試中替換以攔截送出訊息。
@@ -58,7 +59,8 @@ func SendMessageTo(cfg map[string]any, chatID any, text string) error {
 		}
 		resp, err := client.Post(base+"/bot"+token+"/sendMessage", "application/json", bytes.NewReader(payload))
 		if err != nil {
-			lastErr = err
+			// URL 內含 bot token，傳輸錯誤不得原樣帶進日誌/state。
+			lastErr = redact.Error(err)
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -130,7 +132,8 @@ func CallAPI(cfg map[string]any, method string, payload any) (map[string]any, er
 	}
 	resp, err := client.Post(base+"/bot"+token+"/"+method, "application/json", body)
 	if err != nil {
-		return nil, err
+		// URL 內含 bot token，傳輸錯誤不得原樣帶進日誌/state。
+		return nil, redact.Error(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
