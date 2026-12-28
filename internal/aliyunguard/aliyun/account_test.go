@@ -3,8 +3,10 @@ package aliyun
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +18,9 @@ type recordedRequest struct {
 	Host    string
 	Version string
 	Action  string
-	Params  map[string]string
+	Params  map[string]string // query + body（供 RPC handler 檢查）
+	Query   map[string]string // 僅 URL query
+	Body    map[string]string // 僅 POST body
 }
 
 // fakeCloud 是依 Host 前綴分流的阿里雲假伺服器；handler 可依 action 動態回應。
@@ -31,9 +35,29 @@ func newFakeCloud(t *testing.T, handler func(req recordedRequest) (int, string))
 	cloud := &fakeCloud{handler: handler}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req := recordedRequest{Host: r.Host, Version: r.URL.Query().Get("Version"), Action: r.URL.Query().Get("Action"), Params: map[string]string{}}
+		req.Body = map[string]string{}
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			values, _ := url.ParseQuery(string(raw))
+			for key, vals := range values {
+				if len(vals) > 0 {
+					req.Body[key] = vals[0]
+				}
+			}
+		}
+		req.Params = map[string]string{}
 		for key, values := range r.URL.Query() {
 			if len(values) > 0 {
 				req.Params[key] = values[0]
+			}
+		}
+		for key, val := range req.Body {
+			req.Params[key] = val
+		}
+		req.Query = map[string]string{}
+		for key, values := range r.URL.Query() {
+			if len(values) > 0 {
+				req.Query[key] = values[0]
 			}
 		}
 		cloud.mu.Lock()

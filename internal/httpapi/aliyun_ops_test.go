@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http/httptest"
@@ -120,6 +121,129 @@ func (f *fakeAliyun) QueryCashCoupons() ([]aliyun.CashCoupon, error) {
 }
 func (f *fakeAliyun) QueryResourcePackageInstances() ([]aliyun.ResourcePackage, error) {
 	return f.packages, nil
+}
+
+func (f *fakeAliyun) ListECSZones(region string) ([]aliyun.ECSZone, error) {
+	return []aliyun.ECSZone{{ZoneID: region + "-a"}}, nil
+}
+func (f *fakeAliyun) ListECSInstanceTypes(types []string) ([]aliyun.ECSInstanceType, error) {
+	out := make([]aliyun.ECSInstanceType, 0, len(types))
+	for _, t := range types {
+		out = append(out, aliyun.ECSInstanceType{InstanceTypeID: t, CPU: 2, MemoryGB: 2})
+	}
+	return out, nil
+}
+func (f *fakeAliyun) ListECSAvailableZones(region, instanceType, spotStrategy, diskCategory string) ([]aliyun.ECSZone, error) {
+	return []aliyun.ECSZone{{ZoneID: region + "-a"}}, nil
+}
+func (f *fakeAliyun) ListECSImages(region, owner string) ([]aliyun.ECSImage, error) {
+	return []aliyun.ECSImage{{ImageID: "m-" + owner, OSName: "Ubuntu 22.04"}}, nil
+}
+func (f *fakeAliyun) ListECSKeyPairs(region string) ([]aliyun.ECSKeyPair, error) {
+	return []aliyun.ECSKeyPair{{KeyPairName: "kp-1"}}, nil
+}
+func (f *fakeAliyun) DescribeECSPrice(region, instanceType, zoneID, imageID, diskCategory string, diskSize, bandwidth int, spotStrategy string) (aliyun.ECSPrice, error) {
+	return aliyun.ECSPrice{Currency: "CNY", TradePrice: 0.5}, nil
+}
+func (f *fakeAliyun) CreateECSInstance(in aliyun.RunInstancesInput) (aliyun.RunInstancesResult, error) {
+	f.ops = append(f.ops, "CreateECSInstance:"+in.Region+":"+in.InstanceType)
+	return aliyun.RunInstancesResult{InstanceID: "i-created", PublicIP: "1.2.3.4"}, nil
+}
+func (f *fakeAliyun) WaitForInstanceRunning(ctx context.Context, region, instanceID string, timeout time.Duration) error {
+	f.ops = append(f.ops, "WaitForInstanceRunning:"+region+":"+instanceID)
+	return nil
+}
+func (f *fakeAliyun) DeleteECSInstance(region, instanceID string, force bool) error {
+	f.ops = append(f.ops, fmt.Sprintf("DeleteECSInstance:%s:%s:%t", region, instanceID, force))
+	return nil
+}
+func (f *fakeAliyun) ModifyECSInstanceSpec(region, instanceID, instanceType string, bandwidth *int, clientToken string) error {
+	f.ops = append(f.ops, "ModifyECSInstanceSpec:"+region+":"+instanceID)
+	return nil
+}
+func (f *fakeAliyun) ModifyECSInstanceAttribute(region, instanceID, name, description string, deletionProtection *bool) error {
+	f.ops = append(f.ops, "ModifyECSInstanceAttribute:"+region+":"+instanceID+":"+name)
+	return nil
+}
+func (f *fakeAliyun) CreateECSKeyPair(region, name string) (aliyun.CreateECSKeyPairResult, error) {
+	f.ops = append(f.ops, "CreateECSKeyPair:"+name)
+	return aliyun.CreateECSKeyPairResult{KeyPairName: name, PrivateKeyBody: "-----BEGIN PRIVATE KEY-----\nTEST"}, nil
+}
+func (f *fakeAliyun) ImportECSKeyPair(region, name, publicKey string) error {
+	f.ops = append(f.ops, "ImportECSKeyPair:"+name)
+	return nil
+}
+func (f *fakeAliyun) AttachECSKeyPair(region, name string, instanceIDs []string) (aliyun.KeyPairBatchResult, error) {
+	f.ops = append(f.ops, "AttachECSKeyPair:"+name)
+	return aliyun.KeyPairBatchResult{}, nil
+}
+func (f *fakeAliyun) DetachECSKeyPair(region, name string, instanceIDs []string) (aliyun.KeyPairBatchResult, error) {
+	f.ops = append(f.ops, "DetachECSKeyPair:"+name)
+	return aliyun.KeyPairBatchResult{}, nil
+}
+func (f *fakeAliyun) DeleteECSKeyPairs(region string, names []string) error {
+	f.ops = append(f.ops, "DeleteECSKeyPairs:"+strings.Join(names, ","))
+	return nil
+}
+func (f *fakeAliyun) CreateECSImage(region, instanceID, snapshotID, name, description, clientToken string) (aliyun.CreateECSImageResult, error) {
+	f.ops = append(f.ops, "CreateECSImage:"+region)
+	return aliyun.CreateECSImageResult{ImageID: "m-new"}, nil
+}
+func (f *fakeAliyun) CopyECSImage(region, imageID, destRegion, destName, clientToken string) (aliyun.CreateECSImageResult, error) {
+	f.ops = append(f.ops, "CopyECSImage:"+destRegion)
+	return aliyun.CreateECSImageResult{ImageID: "m-copied"}, nil
+}
+func (f *fakeAliyun) DeleteECSImage(region, imageID string, force bool) error {
+	f.ops = append(f.ops, "DeleteECSImage:"+imageID)
+	return nil
+}
+func (f *fakeAliyun) CreateECSSnapshot(region, diskID, name, description, clientToken string, retentionDays int) (string, error) {
+	f.ops = append(f.ops, "CreateECSSnapshot:"+diskID)
+	return "s-new", nil
+}
+func (f *fakeAliyun) DeleteECSSnapshot(region, snapshotID string) error {
+	f.ops = append(f.ops, "DeleteECSSnapshot:"+snapshotID)
+	return nil
+}
+func (f *fakeAliyun) DeleteECSDisk(region, diskID string) error {
+	f.ops = append(f.ops, "DeleteECSDisk:"+diskID)
+	return nil
+}
+func (f *fakeAliyun) ResizeECSDisk(region, diskID string, newSize int, diskType, clientToken string) (string, error) {
+	f.ops = append(f.ops, fmt.Sprintf("ResizeECSDisk:%s:%d", diskID, newSize))
+	return "order-1", nil
+}
+func (f *fakeAliyun) ResetECSDisk(region, diskID, snapshotID string) error {
+	f.ops = append(f.ops, "ResetECSDisk:"+diskID+":"+snapshotID)
+	return nil
+}
+func (f *fakeAliyun) ReplaceECSSystemDisk(in aliyun.ReplaceECSSystemDiskInput) (string, error) {
+	f.ops = append(f.ops, "ReplaceECSSystemDisk:"+in.InstanceID)
+	return "d-new", nil
+}
+func (f *fakeAliyun) ListSWASRegions() ([]aliyun.SWASRegion, error) {
+	return []aliyun.SWASRegion{{RegionID: "cn-hangzhou"}, {RegionID: "ap-southeast-1"}}, nil
+}
+func (f *fakeAliyun) ListSWASInstances(region string) ([]aliyun.SWASInstance, error) {
+	return []aliyun.SWASInstance{{Region: region, InstanceID: "swas-1", InstanceName: "blog", Status: "Running", CPU: 2}}, nil
+}
+func (f *fakeAliyun) ListSWASTrafficPackages(region string, instanceIDs []string) ([]aliyun.SWASTrafficPackage, error) {
+	return []aliyun.SWASTrafficPackage{{InstanceID: "swas-1", TrafficUsedGB: 1, TrafficPackageTotalGB: 10, UsedPercent: 10}}, nil
+}
+func (f *fakeAliyun) SWASPower(region, instanceID, action string) error {
+	f.ops = append(f.ops, "SWASPower:"+region+":"+instanceID+":"+action)
+	return nil
+}
+func (f *fakeAliyun) ListSWASFirewallRules(region, instanceID string) ([]aliyun.SWASFirewallRule, error) {
+	return []aliyun.SWASFirewallRule{{RuleID: "fw-1", RuleProtocol: "TCP", Port: "80/80"}}, nil
+}
+func (f *fakeAliyun) CreateSWASFirewallRules(region, instanceID string, rules []aliyun.SWASFirewallRule, clientToken string) ([]string, error) {
+	f.ops = append(f.ops, "CreateSWASFirewallRules:"+instanceID)
+	return []string{"fw-2"}, nil
+}
+func (f *fakeAliyun) DeleteSWASFirewallRule(region, instanceID, ruleID, clientToken string) error {
+	f.ops = append(f.ops, "DeleteSWASFirewallRule:"+ruleID)
+	return nil
 }
 
 // aliyunOpsFixture 建立暫存 DB + guardhome + 一組阿里雲帳號與登入 client。

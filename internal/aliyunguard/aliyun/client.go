@@ -52,7 +52,13 @@ func percentEncode(s string) string {
 
 // Call 執行一次 RPC 呼叫並回傳解析後的 JSON 物件。
 // 與 Python SDK 的 do_action_with_exception 相同：業務參數置於 query string、POST 送出。
+// 含 Password／PublicKeyBody／UserData 的敏感 RPC 改以 POST body 傳遞，
+// 避免金鑰出現在 URL、代理或伺服器 access log 中。
 func (c *Client) Call(action string, params map[string]string) (map[string]any, error) {
+	return c.call(action, params, false)
+}
+
+func (c *Client) call(action string, params map[string]string, bodyParams bool) (map[string]any, error) {
 	q := url.Values{}
 	q.Set("Format", "JSON")
 	q.Set("Version", c.Version)
@@ -62,10 +68,14 @@ func (c *Client) Call(action string, params map[string]string) (map[string]any, 
 	q.Set("SignatureNonce", fmt.Sprintf("%d-%d", time.Now().UnixNano(), time.Now().UnixNano()%1_000_000))
 	q.Set("Timestamp", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
 	q.Set("Action", action)
+	body := url.Values{}
 	for k, v := range params {
-		q.Set(k, v)
+		if bodyParams && sensitiveParam(k) {
+			body.Set(k, v)
+		} else {
+			q.Set(k, v)
+		}
 	}
-
 	// 計算 canonical query（依 key 排序後以 percentEncode 串接）
 	keys := make([]string, 0, len(q))
 	for k := range q {
@@ -95,9 +105,21 @@ func (c *Client) Call(action string, params map[string]string) (map[string]any, 
 		scheme = "https"
 	}
 	target := scheme + "://" + c.Domain + "/?" + canonical.String() + "&Signature=" + percentEncode(signature)
-	req, err := http.NewRequest(http.MethodPost, target, nil)
+	var payload io.Reader
+	if len(body) > 0 {
+		form := url.Values{}
+		for k, v := range body {
+			form.Set(k, v[0])
+		}
+		form.Set("Signature", signature)
+		payload = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequest(http.MethodPost, target, payload)
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -105,13 +127,13 @@ func (c *Client) Call(action string, params map[string]string) (map[string]any, 
 		return nil, redact.Error(err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err
 	}
 	var data map[string]any
-	if err := json.Unmarshal(body, &data); err != nil {
-		return nil, fmt.Errorf("HTTP %d: 回應非 JSON（%.200s）", resp.StatusCode, string(body))
+	if err := json.Unmarshal(rawBody, &data); err != nil {
+		return nil, fmt.Errorf("HTTP %d: 回應非 JSON（%.200s）", resp.StatusCode, string(rawBody))
 	}
 	// 統一錯誤判斷：HTTP 非成功碼，或回應明確帶 Success=false（BSS 風格）
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -123,6 +145,20 @@ func (c *Client) Call(action string, params map[string]string) (map[string]any, 
 		}
 	}
 	return data, nil
+}
+
+// sensitiveParam 列舉不可出現在 URL 的 RPC 參數；這些參數改以 POST body 傳送。
+func sensitiveParam(key string) bool {
+	switch key {
+	case "Password", "PublicKeyBody", "UserData", "PrivateKeyBody":
+		return true
+	}
+	return false
+}
+
+// callSensitive 以 POST body 傳遞敏感參數的 RPC 呼叫。
+func (c *Client) callSensitive(action string, params map[string]string) (map[string]any, error) {
+	return c.call(action, params, true)
 }
 
 // jsonStr 取出 JSON 物件中的字串欄位，供錯誤訊息組裝。

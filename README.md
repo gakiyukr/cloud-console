@@ -141,7 +141,16 @@ cd web && pnpm typecheck && pnpm build
 - **隱形扣費體檢**：全地域並行掃描（並行 6、60 秒預算），列出未開 CDT 按量高費實例、固定頻寬 ≥5 Mbps、停機仍扣費（KeepCharging）、閒置 EIP、未掛載雲碟、孤兒快照，附預估月損；可對實例重開、切換省錢停機（自動暫停守護監控以免被保活開回）與調整公網頻寬，並顯示系統事件預警。
 - **守護決策整合**：每輪檢測識別 CDT 未開通（warning＋events 模式通知）、以實例所屬流量池口徑計算用量、顯示 CMS 即時出向速率（僅供觀測，不參與開關機門檻）。
 
-所需 RAM 最小權限（只讀監控＋基本運維）：
+### 阿里雲 ECS 生命週期與 SWAS（第二輪 API 擴充）
+
+在「阿里雲」頁切換「ECS 建機」／「ECS 資源」／「SWAS 輕量」分頁：
+
+- **ECS 建機**：分段載入地域／可用區／規格／庫存／系統與自訂映像／金鑰對／每小時價格；送出 `RunInstances`（支援按量與 Spot、系統碟、公網頻寬、SSH 金鑰或密碼、冪等 `ClientToken`），以 SSE 回報進度並等待 `Running`，可勾選「加入守護」。密碼以 POST body 傳送，绝不進 URL、操作日誌或錯誤訊息。
+- **ECS 資源**：SSH 金鑰對建立（一次性 PEM 下載，不落盤）／匯入／綁定解綁／刪除；自訂映像建立／跨區複製／刪除；雲碟擴容（含 >2048 GiB 分區相容確認）／回滾／釋放；快照建立／刪除；實例變配、改名、刪除保護與更換系統碟。
+- **SWAS 輕量應用伺服器**：並行 6／60 秒預算列出各地域實例與流量包用量，電源操作（start/stop/reboot），防火牆規則 CRUD（TCP/UDP/TCP+UDP/ICMP、CIDR 正規化）。
+- 建機選項／SWAS 清單快取 10 分鐘；所有寫入操作記錄於 `operation_log`，並刷新相關快取。
+
+所需 RAM 最小權限（只讀監控＋基本運維；第二輪寫入權限見下）：
 
 ```json
 {
@@ -158,6 +167,34 @@ cd web && pnpm typecheck && pnpm build
       "cdt:ListCdtInternetTraffic", "cdt:OpenCdtService",
       "cms:QueryMetricLast", "cms:QueryMetricList",
       "bss:DescribeAcccount", "bss:DescribeBillList", "bss:DescribeCoupons", "bss:DescribeInstances"
+    ],
+    "Resource": "*"
+  }]
+}
+```
+
+第二輪 ECS／SWAS 寫入與選項權限（可另建政策附加）：
+
+```json
+{
+  "Version": "1",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": [
+      "ecs:DescribeZones", "ecs:DescribeInstanceTypes", "ecs:DescribeAvailableResource",
+      "ecs:DescribePrice", "ecs:DescribeImages", "ecs:DescribeKeyPairs",
+      "ecs:RunInstances", "ecs:DeleteInstance", "ecs:ModifyInstanceSpec",
+      "ecs:ModifyInstanceAttribute", "ecs:ReplaceSystemDisk",
+      "ecs:CreateKeyPair", "ecs:ImportKeyPair", "ecs:AttachKeyPair",
+      "ecs:DetachKeyPair", "ecs:DeleteKeyPairs",
+      "ecs:CreateImage", "ecs:CopyImage", "ecs:DeleteImage",
+      "ecs:CreateSnapshot", "ecs:DeleteSnapshot", "ecs:DeleteDisk",
+      "ecs:ResizeDisk", "ecs:ResetDisk",
+      "swas-open:ListRegions", "swas-open:ListInstances",
+      "swas-open:ListInstancesTrafficPackages", "swas-open:StartInstance",
+      "swas-open:StopInstance", "swas-open:RebootInstance",
+      "swas-open:ListFirewallRules", "swas-open:CreateFirewallRule",
+      "swas-open:CreateFirewallRules", "swas-open:DeleteFirewallRule"
     ],
     "Resource": "*"
   }]

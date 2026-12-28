@@ -111,6 +111,12 @@ func isReadOnlyAction(action string) bool {
 	return false
 }
 
+// callSensitive 執行含密碼／公鑰／Userdata 的寫入 RPC；敏感欄位走 POST body，
+// 且不重試以避免重複下單。
+func (a *Account) callSensitive(s service, action string, params map[string]string) (map[string]any, error) {
+	return newAccountClient(a.AK, a.SK, s.domain, s.version).callSensitive(action, params)
+}
+
 // paged 以 PageNumber/PageSize 翻頁，累加 listPath 指向的陣列；
 // 不足一頁或達 TotalCount 即停止，最多 20 頁以防無限迴圈。
 func (a *Account) paged(s service, action string, params map[string]string, listPath ...string) ([]map[string]any, error) {

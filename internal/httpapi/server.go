@@ -148,6 +148,38 @@ type AliyunClient interface {
 	QueryBillOverview(billingCycle string) (aliyun.BillOverview, error)
 	QueryCashCoupons() ([]aliyun.CashCoupon, error)
 	QueryResourcePackageInstances() ([]aliyun.ResourcePackage, error)
+	ListECSZones(region string) ([]aliyun.ECSZone, error)
+	ListECSInstanceTypes(types []string) ([]aliyun.ECSInstanceType, error)
+	ListECSAvailableZones(region, instanceType, spotStrategy, diskCategory string) ([]aliyun.ECSZone, error)
+	ListECSImages(region, owner string) ([]aliyun.ECSImage, error)
+	ListECSKeyPairs(region string) ([]aliyun.ECSKeyPair, error)
+	DescribeECSPrice(region, instanceType, zoneID, imageID, diskCategory string, diskSize, bandwidth int, spotStrategy string) (aliyun.ECSPrice, error)
+	CreateECSInstance(in aliyun.RunInstancesInput) (aliyun.RunInstancesResult, error)
+	WaitForInstanceRunning(ctx context.Context, region, instanceID string, timeout time.Duration) error
+	DeleteECSInstance(region, instanceID string, force bool) error
+	ModifyECSInstanceSpec(region, instanceID, instanceType string, bandwidth *int, clientToken string) error
+	ModifyECSInstanceAttribute(region, instanceID, name, description string, deletionProtection *bool) error
+	CreateECSKeyPair(region, name string) (aliyun.CreateECSKeyPairResult, error)
+	ImportECSKeyPair(region, name, publicKey string) error
+	AttachECSKeyPair(region, name string, instanceIDs []string) (aliyun.KeyPairBatchResult, error)
+	DetachECSKeyPair(region, name string, instanceIDs []string) (aliyun.KeyPairBatchResult, error)
+	DeleteECSKeyPairs(region string, names []string) error
+	CreateECSImage(region, instanceID, snapshotID, name, description, clientToken string) (aliyun.CreateECSImageResult, error)
+	CopyECSImage(region, imageID, destRegion, destName, clientToken string) (aliyun.CreateECSImageResult, error)
+	DeleteECSImage(region, imageID string, force bool) error
+	CreateECSSnapshot(region, diskID, name, description, clientToken string, retentionDays int) (string, error)
+	DeleteECSSnapshot(region, snapshotID string) error
+	DeleteECSDisk(region, diskID string) error
+	ResizeECSDisk(region, diskID string, newSize int, diskType, clientToken string) (string, error)
+	ResetECSDisk(region, diskID, snapshotID string) error
+	ReplaceECSSystemDisk(in aliyun.ReplaceECSSystemDiskInput) (string, error)
+	ListSWASRegions() ([]aliyun.SWASRegion, error)
+	ListSWASInstances(region string) ([]aliyun.SWASInstance, error)
+	ListSWASTrafficPackages(region string, instanceIDs []string) ([]aliyun.SWASTrafficPackage, error)
+	SWASPower(region, instanceID, action string) error
+	ListSWASFirewallRules(region, instanceID string) ([]aliyun.SWASFirewallRule, error)
+	CreateSWASFirewallRules(region, instanceID string, rules []aliyun.SWASFirewallRule, clientToken string) ([]string, error)
+	DeleteSWASFirewallRule(region, instanceID, ruleID, clientToken string) error
 }
 
 // AWSCredentials 是解密後的 AWS 憑證（CLI 子進程以環境變數注入）。
@@ -329,6 +361,38 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/reboot", s.mutation(s.handleAliyunInstanceReboot))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/stop-mode", s.mutation(s.handleAliyunInstanceStopMode))
 	mux.HandleFunc("PUT /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/bandwidth", s.mutation(s.handleAliyunInstanceBandwidth))
+	// 阿里雲 ECS 生命週期（第二輪）
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/ecs/options", s.protected(s.handleAliyunECSOptions))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/ecs/available-zones", s.protected(s.handleAliyunECSAvailableZones))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/ecs/price", s.protected(s.handleAliyunECSPrice))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/ecs/instances", s.mutation(s.handleAliyunECSDeploy))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/instances/{region}/{instanceId}", s.mutation(s.handleAliyunECSInstanceDelete))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/spec", s.mutation(s.handleAliyunECSInstanceSpec))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/name", s.mutation(s.handleAliyunECSInstanceName))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/delete-protection", s.mutation(s.handleAliyunECSInstanceProtection))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/replace-system-disk", s.mutation(s.handleAliyunECSReplaceSystemDisk))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/keypairs", s.protected(s.handleAliyunECSKeyPairsList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/keypairs", s.mutation(s.handleAliyunECSKeyPairCreate))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/keypairs/import", s.mutation(s.handleAliyunECSKeyPairImport))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/keypairs/{name}", s.mutation(s.handleAliyunECSKeyPairDelete))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/keypairs/{name}/attach", s.mutation(func(w http.ResponseWriter, r *http.Request) { s.handleAliyunECSKeyPairInstances(w, r, true) }))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/keypairs/{name}/detach", s.mutation(func(w http.ResponseWriter, r *http.Request) { s.handleAliyunECSKeyPairInstances(w, r, false) }))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/images", s.protected(s.handleAliyunECSImagesList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/images", s.mutation(s.handleAliyunECSImageCreate))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/images/copy", s.mutation(s.handleAliyunECSImageCopy))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/images/{imageId}", s.mutation(s.handleAliyunECSImageDelete))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/snapshots", s.protected(s.handleAliyunECSSnapshotsList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/snapshots", s.mutation(s.handleAliyunECSSnapshotCreate))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/snapshots/{snapId}", s.mutation(s.handleAliyunECSSnapshotDelete))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/disks/{diskId}", s.mutation(s.handleAliyunECSDiskDelete))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/disks/{diskId}/resize", s.mutation(s.handleAliyunECSDiskResize))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/disks/{diskId}/reset", s.mutation(s.handleAliyunECSDiskReset))
+	// 阿里雲 SWAS 輕量應用伺服器（第二輪）
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/swas", s.protected(s.handleAliyunSWASList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/power", s.mutation(s.handleAliyunSWASPower))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/firewall", s.protected(s.handleAliyunSWASFirewallList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/firewall", s.mutation(s.handleAliyunSWASFirewallCreate))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/firewall", s.mutation(s.handleAliyunSWASFirewallDelete))
 	mux.HandleFunc("POST /api/oci-accounts", s.mutation(s.handleOCIAccountsCreate))
 	mux.HandleFunc("PUT /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsUpdate))
 	mux.HandleFunc("DELETE /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsDelete))
