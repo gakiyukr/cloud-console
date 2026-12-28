@@ -49,12 +49,17 @@ func (p *Provider) computeClient(region string) (core.ComputeClient, error) {
 	return client, err
 }
 
-func (p *Provider) vcnClient(region string) (core.VirtualNetworkClient, error) {
+// newVCNClient 為套件級工廠鉤子，測試可覆寫以導向假伺服器。
+var newVCNClient = func(p *Provider, region string) (core.VirtualNetworkClient, error) {
 	client, err := core.NewVirtualNetworkClientWithConfigurationProvider(p.configProvider(region))
 	if err == nil {
 		p.applyHTTPClient(&client.BaseClient)
 	}
 	return client, err
+}
+
+func (p *Provider) vcnClient(region string) (core.VirtualNetworkClient, error) {
+	return newVCNClient(p, region)
 }
 
 func (p *Provider) blockstorageClient(region string) (core.BlockstorageClient, error) {

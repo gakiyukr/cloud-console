@@ -221,22 +221,46 @@ func (p *Provider) RotateInstanceIPv6(ctx context.Context, region, compartment, 
 		}, nil
 	}
 	previousIP := strValue(addresses[0].IpAddress)
-	for _, item := range addresses {
-		if _, err := client.DeleteIpv6(ctx, core.DeleteIpv6Request{Ipv6Id: item.Id}); err != nil {
-			return nil, err
+	// 先查子網的 IPv6 CIDR：CreateIpv6 帶上可避免多 CIDR 子網的 400 錯誤。
+	subnetCIDR := ""
+	if vnic.SubnetID != "" {
+		if subnet, err := client.GetSubnet(ctx, core.GetSubnetRequest{SubnetId: common.String(vnic.SubnetID)}); err == nil {
+			subnetCIDR = strValue(subnet.Ipv6CidrBlock)
+			if subnetCIDR == "" && len(subnet.Ipv6CidrBlocks) > 0 {
+				subnetCIDR = subnet.Ipv6CidrBlocks[0]
+			}
 		}
 	}
-	created, err := client.CreateIpv6(ctx, core.CreateIpv6Request{
-		CreateIpv6Details: core.CreateIpv6Details{VnicId: common.String(vnic.VNICID)},
-	})
-	if err != nil {
-		return nil, err
+	// 先建立新的 IPv6，成功後才刪舊的：任何建立失敗都不會讓 VNIC 的 IPv6 歸零。
+	details := core.CreateIpv6Details{VnicId: common.String(vnic.VNICID)}
+	if subnetCIDR != "" {
+		details.Ipv6SubnetCidr = common.String(subnetCIDR)
+	}
+	var created core.CreateIpv6Response
+	var createErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(1200 * time.Millisecond)
+		}
+		created, createErr = client.CreateIpv6(ctx, core.CreateIpv6Request{CreateIpv6Details: details})
+		if createErr == nil && strValue(created.IpAddress) != "" {
+			break
+		}
+	}
+	if createErr != nil {
+		return nil, fmt.Errorf("建立新 IPv6 失敗（舊位址仍保留）: %w", createErr)
 	}
 	newIP := strValue(created.IpAddress)
 	if newIP == "" {
-		return nil, fmt.Errorf("IPv6 重新指派失敗（OCI 未回傳位址）")
+		return nil, fmt.Errorf("IPv6 重新指派失敗（OCI 未回傳位址；舊位址仍保留）")
 	}
-	return &IPv6RotateResult{PreviousIP: previousIP, NewIP: newIP, Warnings: []string{}}, nil
+	warnings := []string{}
+	for _, item := range addresses {
+		if _, err := client.DeleteIpv6(ctx, core.DeleteIpv6Request{Ipv6Id: item.Id}); err != nil {
+			warnings = append(warnings, fmt.Sprintf("移除舊 IPv6 %s 失敗：%v", strValue(item.IpAddress), err))
+		}
+	}
+	return &IPv6RotateResult{PreviousIP: previousIP, NewIP: newIP, Warnings: warnings}, nil
 }
 
 // DisableInstanceIPv6 刪除 VNIC 上的全部 IPv6 位址（不動公網 IPv4 與 VCN／子網 CIDR）。
@@ -268,14 +292,26 @@ func (p *Provider) DisableInstanceIPv6(ctx context.Context, region, compartment,
 	if len(addresses) == 0 {
 		return &IPv6DisableResult{Removed: 0, Addresses: []string{}}, nil
 	}
+	removed := 0
 	for attempt := 0; attempt < 8; attempt++ {
 		left, err := client.ListIpv6s(ctx, core.ListIpv6sRequest{VnicId: common.String(vnic.VNICID)})
-		if err == nil && len(left.Items) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		removed = len(addresses) - len(left.Items)
+		if removed < 0 {
+			removed = 0
+		}
+		if len(left.Items) == 0 {
 			break
+		}
+		if attempt == 7 {
+			return &IPv6DisableResult{Removed: removed, Addresses: addresses},
+				fmt.Errorf("IPv6 關閉未完全生效：仍有 %d 個位址尚未移除，請稍後重試", len(left.Items))
 		}
 		time.Sleep(1200 * time.Millisecond)
 	}
-	return &IPv6DisableResult{Removed: len(addresses), Addresses: addresses}, nil
+	return &IPv6DisableResult{Removed: removed, Addresses: addresses}, nil
 }
 
 func (p *Provider) primaryVNIC(ctx context.Context, region, compartment, instanceID string) (VNICOption, error) {

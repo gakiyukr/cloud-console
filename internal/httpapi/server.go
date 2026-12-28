@@ -112,7 +112,7 @@ type OCIClient interface {
 	ListCreateImages(ctx context.Context, region, compartment, shape string) ([]map[string]any, error)
 	ListCompartments(ctx context.Context, region, tenancy string) ([]oci.CompartmentOption, error)
 	LaunchInstance(ctx context.Context, region string, input oci.LaunchInput) (*oci.Instance, error)
-	InitializeNetwork(ctx context.Context, region, compartment string) (*oci.NetworkInitResult, error)
+	InitializeNetwork(ctx context.Context, region, compartment string, progress ...func(stage, message string)) (*oci.NetworkInitResult, error)
 	ListBootVolumes(ctx context.Context, region, compartment string) ([]oci.BootVolumeItem, error)
 	UpdateBootVolume(ctx context.Context, region, id string, sizeInGBs, vpusPerGB *int64) error
 	DeleteBootVolume(ctx context.Context, region, compartment, id string) error

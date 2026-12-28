@@ -24,8 +24,8 @@ func (s *Server) handleOCINetworkInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stream := newSSEStream(w)
-	stream.progress("init", "建立 VCN／IGW／路由／安全清單／子網…")
-	result, initErr := client.InitializeNetwork(r.Context(), region, ociCompartment(account))
+	result, initErr := client.InitializeNetwork(r.Context(), region, ociCompartment(account),
+		func(stage, message string) { stream.progress(stage, message) })
 	if initErr != nil {
 		detail := initErr.Error()
 		_ = store.InsertOperationLog(s.deps.DB, store.OperationLog{

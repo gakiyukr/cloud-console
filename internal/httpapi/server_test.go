@@ -344,7 +344,7 @@ func (f *fakeOCI) UpdateBootVolume(ctx context.Context, region, id string, sizeI
 func (f *fakeOCI) DeleteBootVolume(ctx context.Context, region, compartment, id string) error {
 	return nil
 }
-func (f *fakeOCI) InitializeNetwork(ctx context.Context, region, compartment string) (*oci.NetworkInitResult, error) {
+func (f *fakeOCI) InitializeNetwork(ctx context.Context, region, compartment string, progress ...func(stage, message string)) (*oci.NetworkInitResult, error) {
 	return &oci.NetworkInitResult{VcnID: "ocid1.vcn.oc1..new", SubnetID: "ocid1.subnet.oc1..new", Warnings: []string{}}, nil
 }
 func (f *fakeOCI) LaunchInstance(ctx context.Context, region string, input oci.LaunchInput) (*oci.Instance, error) {
