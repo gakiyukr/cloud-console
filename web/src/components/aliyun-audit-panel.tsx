@@ -136,6 +136,32 @@ export function AliyunAuditPanel({ accountId }: { accountId: number }) {
     }
   }
 
+  async function cleanupResource(item: AuditItem) {
+    if (!(await confirm({
+      title: `清理 ${TYPE_LABELS[item.type] || item.type}`,
+      message: `確定永久刪除 ${aliyunRegionLabel(item.region)} 的 ${item.resourceId}？此操作無法復原，且會再次校驗地域與刪除保護。`,
+      confirmLabel: "確認清理",
+      danger: true,
+    }))) return;
+    setBusy(`cleanup:${item.resourceId}`);
+    try {
+      const response = await apiFetch(`/api/aliyun-accounts/${accountId}/audit/cleanup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: item.type, region: item.region, resourceId: item.resourceId, confirm: true,
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      toast.success(`已送出清理 ${item.resourceId}`);
+      await load(true);
+    } catch (error) {
+      toastDanger(error instanceof Error ? error.message : "清理失敗");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function applyBandwidth() {
     if (!bandwidthTarget) return;
     const mbps = Number(bandwidthInput);
@@ -193,7 +219,7 @@ export function AliyunAuditPanel({ accountId }: { accountId: number }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[800px] text-left text-sm">
                 <thead className="border-b text-xs text-muted">
-                  <tr><th className="py-2 pr-3">類型</th><th className="py-2 pr-3">風險</th><th className="py-2 pr-3">地域</th><th className="py-2 pr-3">資源</th><th className="py-2 pr-3">說明</th><th className="py-2 pr-3">預估月損</th></tr>
+                  <tr><th className="py-2 pr-3">類型</th><th className="py-2 pr-3">風險</th><th className="py-2 pr-3">地域</th><th className="py-2 pr-3">資源</th><th className="py-2 pr-3">說明</th><th className="py-2 pr-3">預估月損</th><th className="py-2 pr-3">操作</th></tr>
                 </thead>
                 <tbody>
                   {data.items.map(item => (
@@ -204,6 +230,14 @@ export function AliyunAuditPanel({ accountId }: { accountId: number }) {
                       <td className="py-2 pr-3 font-mono text-xs" title={item.resourceId}>{item.name || item.resourceId}</td>
                       <td className="py-2 pr-3 text-xs text-muted">{item.detail}</td>
                       <td className="py-2 pr-3 font-mono text-xs">{item.estimatedMonthlyCost.amount.toFixed(2)} {item.estimatedMonthlyCost.currency}</td>
+                      <td className="py-2 pr-3">
+                        {item.canCleanup && ["idle_eip", "unattached_disk", "old_snapshot"].includes(item.type) ? (
+                          <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => void cleanupResource(item)}>一鍵清理</Button>
+                        ) : item.canFixStopMode ? (
+                          <Button size="sm" variant="secondary" isDisabled={busy !== null}
+                            onPress={() => void instanceAction({ region: item.region, instanceId: item.resourceId, name: item.name, status: "", stoppedMode: "", internetChargeType: "", bandwidthMbps: 0, publicIp: "", outMbps: 0, guarded: false }, "stop-mode", { mode: "StopCharging" }, "改為不保留停機")}>改停機模式</Button>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

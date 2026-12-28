@@ -60,7 +60,13 @@ func (f *fakeAliyun) ListInstances(region string) ([]aliyun.Instance, error) {
 	return f.instances[region], nil
 }
 func (f *fakeAliyun) ListEIPs(region, status string) ([]aliyun.EIP, error) {
-	return f.eips[region], nil
+	out := make([]aliyun.EIP, 0, len(f.eips[region]))
+	for _, eip := range f.eips[region] {
+		if eip.Region == region || eip.Region == "" {
+			out = append(out, eip)
+		}
+	}
+	return out, nil
 }
 func (f *fakeAliyun) ListDisks(region, status string) ([]aliyun.Disk, error) {
 	return f.disks[region], nil
@@ -245,6 +251,97 @@ func (f *fakeAliyun) DeleteSWASFirewallRule(region, instanceID, ruleID, clientTo
 	f.ops = append(f.ops, "DeleteSWASFirewallRule:"+ruleID)
 	return nil
 }
+func (f *fakeAliyun) DescribeEIPAttributes(region, allocationID string) (aliyun.EIPAttributes, error) {
+	return aliyun.EIPAttributes{
+		AllocationID: allocationID, IPAddress: "198.51.100.10", RegionID: region,
+		Status: "InUse", InstanceID: "i-1", InstanceType: "EcsInstance",
+		InternetChargeType: "PayByTraffic", ChargeType: "PostPaid", BandwidthMbps: 10,
+		BandwidthPackageID: "cbp-1",
+	}, nil
+}
+func (f *fakeAliyun) ListCommonBandwidthPackages(region string) ([]aliyun.CommonBandwidthPackage, error) {
+	return []aliyun.CommonBandwidthPackage{{PackageID: "cbp-1", Name: "shared", Bandwidth: 50, IpCount: 1}}, nil
+}
+func (f *fakeAliyun) AllocateEIP(region string, attrs aliyun.EIPAttributes, clientToken string) (aliyun.EIPAttributes, error) {
+	f.ops = append(f.ops, "AllocateEIP:"+region)
+	attrs.AllocationID = "eip-new"
+	attrs.IPAddress = "198.51.100.20"
+	return attrs, nil
+}
+func (f *fakeAliyun) ModifyEIPAttribute(region, allocationID string, bandwidth int, name string) error {
+	f.ops = append(f.ops, fmt.Sprintf("ModifyEIPAttribute:%s:%d", allocationID, bandwidth))
+	return nil
+}
+func (f *fakeAliyun) AssociateEIP(region, allocationID, instanceID, instanceType string) error {
+	f.ops = append(f.ops, "AssociateEIP:"+allocationID)
+	return nil
+}
+func (f *fakeAliyun) UnassociateEIP(region, allocationID string, force bool) error {
+	f.ops = append(f.ops, "UnassociateEIP:"+allocationID)
+	return nil
+}
+func (f *fakeAliyun) ReleaseEIP(region, allocationID, bandwidthPackageID string) error {
+	f.ops = append(f.ops, "ReleaseEIP:"+allocationID)
+	return nil
+}
+func (f *fakeAliyun) SwapEIP(ctx context.Context, opts aliyun.EIPSwapOptions) (aliyun.EIPSwapResult, error) {
+	f.ops = append(f.ops, "SwapEIP:"+opts.AllocationID)
+	if opts.OnStep != nil {
+		opts.OnStep(aliyun.EIPSwapStep{Step: "describe", Message: "已讀取屬性", Done: true})
+		opts.OnStep(aliyun.EIPSwapStep{Step: "allocate", Message: "已配置新 EIP", Done: true})
+		opts.OnStep(aliyun.EIPSwapStep{Step: "associate", Message: "已綁定", Done: true})
+	}
+	return aliyun.EIPSwapResult{
+		OldAllocationID: opts.AllocationID, OldIPAddress: "198.51.100.10",
+		NewAllocationID: "eip-new", NewIPAddress: "198.51.100.20",
+		OldIPReleased: !opts.KeepOldIP, OldIPAllocationID: opts.AllocationID,
+		Steps: []aliyun.EIPSwapStep{{Step: "describe", Done: true}, {Step: "allocate", Done: true}, {Step: "associate", Done: true}},
+	}, nil
+}
+func (f *fakeAliyun) ListSecurityGroups(region, vpcID string) ([]aliyun.SecurityGroup, error) {
+	return []aliyun.SecurityGroup{{Region: region, SecurityGroupID: "sg-1", SecurityGroupName: "web", VPCID: "vpc-1"}}, nil
+}
+func (f *fakeAliyun) CreateSecurityGroup(region, name, description, vpcID, groupType string) (string, error) {
+	f.ops = append(f.ops, "CreateSecurityGroup:"+name)
+	return "sg-new", nil
+}
+func (f *fakeAliyun) DeleteSecurityGroup(region, groupID string) error {
+	f.ops = append(f.ops, "DeleteSecurityGroup:"+groupID)
+	return nil
+}
+func (f *fakeAliyun) ListSecurityGroupRules(region, groupID string) ([]aliyun.SecurityGroupRule, error) {
+	return []aliyun.SecurityGroupRule{{RuleID: "sgr-1", Direction: "ingress", IPProtocol: "tcp", PortRange: "22/22", SourceCidrIp: "0.0.0.0/0", Policy: "Accept"}}, nil
+}
+func (f *fakeAliyun) AuthorizeSecurityGroupRule(region, groupID string, rule aliyun.SecurityGroupRule) (string, error) {
+	f.ops = append(f.ops, "AuthorizeSecurityGroupRule:"+groupID)
+	return "sgr-new", nil
+}
+func (f *fakeAliyun) RevokeSecurityGroupRule(region, groupID, ruleID string) error {
+	f.ops = append(f.ops, "RevokeSecurityGroupRule:"+ruleID)
+	return nil
+}
+func (f *fakeAliyun) ListVPCs(region string) ([]aliyun.VPC, error) {
+	return []aliyun.VPC{{Region: region, VPCID: "vpc-1", Name: "main", CIDRBlock: "10.0.0.0/16"}}, nil
+}
+func (f *fakeAliyun) ListVSwitches(region, vpcID string) ([]aliyun.VSwitch, error) {
+	return []aliyun.VSwitch{{Region: region, VSwitchID: "vsw-1", VPCID: "vpc-1", ZoneID: "cn-hangzhou-a", CIDRBlock: "10.0.1.0/24"}}, nil
+}
+func (f *fakeAliyun) CreateVPC(region, name, cidrBlock, description, clientToken string) (string, error) {
+	f.ops = append(f.ops, "CreateVPC:"+name)
+	return "vpc-new", nil
+}
+func (f *fakeAliyun) DeleteVPC(region, vpcID string) error {
+	f.ops = append(f.ops, "DeleteVPC:"+vpcID)
+	return nil
+}
+func (f *fakeAliyun) CreateVSwitch(region, vpcID, zoneID, name, cidrBlock, description, clientToken string) (string, error) {
+	f.ops = append(f.ops, "CreateVSwitch:"+name)
+	return "vsw-new", nil
+}
+func (f *fakeAliyun) DeleteVSwitch(region, vswitchID string) error {
+	f.ops = append(f.ops, "DeleteVSwitch:"+vswitchID)
+	return nil
+}
 
 // aliyunOpsFixture 建立暫存 DB + guardhome + 一組阿里雲帳號與登入 client。
 type aliyunOpsFixture struct {
@@ -410,8 +507,8 @@ func TestAliyunAuditSixRisks(t *testing.T) {
 			StoppedMode: "KeepCharging", InstanceChargeType: "PostPaid"},
 	}
 	fake.eips["cn-hangzhou"] = []aliyun.EIP{
-		{AllocationID: "eip-idle", IPAddress: "203.0.113.9", Status: "Available"},
-		{AllocationID: "eip-bound", IPAddress: "203.0.113.10", Status: "InUse", AssociatedInstanceID: "i-trap"},
+		{AllocationID: "eip-idle", IPAddress: "203.0.113.9", Region: "cn-hangzhou", Status: "Available"},
+		{AllocationID: "eip-bound", IPAddress: "203.0.113.10", Region: "cn-hangzhou", Status: "InUse", AssociatedInstanceID: "i-trap"},
 	}
 	fake.disks["cn-hangzhou"] = []aliyun.Disk{
 		{DiskID: "d-loose", Status: "Available", SizeGB: 40, Portable: true},

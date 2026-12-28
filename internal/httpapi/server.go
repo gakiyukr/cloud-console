@@ -180,6 +180,26 @@ type AliyunClient interface {
 	ListSWASFirewallRules(region, instanceID string) ([]aliyun.SWASFirewallRule, error)
 	CreateSWASFirewallRules(region, instanceID string, rules []aliyun.SWASFirewallRule, clientToken string) ([]string, error)
 	DeleteSWASFirewallRule(region, instanceID, ruleID, clientToken string) error
+	DescribeEIPAttributes(region, allocationID string) (aliyun.EIPAttributes, error)
+	ListCommonBandwidthPackages(region string) ([]aliyun.CommonBandwidthPackage, error)
+	AllocateEIP(region string, attrs aliyun.EIPAttributes, clientToken string) (aliyun.EIPAttributes, error)
+	ModifyEIPAttribute(region, allocationID string, bandwidth int, name string) error
+	AssociateEIP(region, allocationID, instanceID, instanceType string) error
+	UnassociateEIP(region, allocationID string, force bool) error
+	ReleaseEIP(region, allocationID, bandwidthPackageID string) error
+	SwapEIP(ctx context.Context, opts aliyun.EIPSwapOptions) (aliyun.EIPSwapResult, error)
+	ListSecurityGroups(region, vpcID string) ([]aliyun.SecurityGroup, error)
+	CreateSecurityGroup(region, name, description, vpcID, groupType string) (string, error)
+	DeleteSecurityGroup(region, groupID string) error
+	ListSecurityGroupRules(region, groupID string) ([]aliyun.SecurityGroupRule, error)
+	AuthorizeSecurityGroupRule(region, groupID string, rule aliyun.SecurityGroupRule) (string, error)
+	RevokeSecurityGroupRule(region, groupID, ruleID string) error
+	ListVPCs(region string) ([]aliyun.VPC, error)
+	ListVSwitches(region, vpcID string) ([]aliyun.VSwitch, error)
+	CreateVPC(region, name, cidrBlock, description, clientToken string) (string, error)
+	DeleteVPC(region, vpcID string) error
+	CreateVSwitch(region, vpcID, zoneID, name, cidrBlock, description, clientToken string) (string, error)
+	DeleteVSwitch(region, vswitchID string) error
 }
 
 // AWSCredentials 是解密後的 AWS 憑證（CLI 子進程以環境變數注入）。
@@ -387,6 +407,23 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/disks/{diskId}", s.mutation(s.handleAliyunECSDiskDelete))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/disks/{diskId}/resize", s.mutation(s.handleAliyunECSDiskResize))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/disks/{diskId}/reset", s.mutation(s.handleAliyunECSDiskReset))
+	// 阿里雲第三輪網路資源
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/eip", s.protected(s.handleAliyunEIPAttributes))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/bandwidth-packages", s.protected(s.handleAliyunBandwidthPackages))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/eip/swap", s.mutation(s.handleAliyunEIPSwap))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/eip/{allocationId}/bandwidth", s.mutation(s.handleAliyunEIPModifyBandwidth))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/security-groups", s.protected(s.handleAliyunSecurityGroupsList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/security-groups", s.mutation(s.handleAliyunSecurityGroupsCreate))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/security-groups/{groupId}", s.mutation(s.handleAliyunSecurityGroupsDelete))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/security-groups/{groupId}/rules", s.protected(s.handleAliyunSecurityGroupRules))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/security-groups/{groupId}/rules", s.mutation(s.handleAliyunSecurityGroupRules))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/security-groups/{groupId}/rules", s.mutation(s.handleAliyunSecurityGroupRuleDelete))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/vpcs", s.protected(s.handleAliyunVPCsList))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/vpcs", s.mutation(s.handleAliyunVPCCreate))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/vpcs/{vpcId}", s.mutation(s.handleAliyunVPCDelete))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/vswitches", s.mutation(s.handleAliyunVSwitchCreate))
+	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/vswitches/{vswitchId}", s.mutation(s.handleAliyunVSwitchDelete))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/audit/cleanup", s.mutation(s.handleAliyunAuditCleanup))
 	// 阿里雲 SWAS 輕量應用伺服器（第二輪）
 	mux.HandleFunc("GET /api/aliyun-accounts/{id}/swas", s.protected(s.handleAliyunSWASList))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/power", s.mutation(s.handleAliyunSWASPower))

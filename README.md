@@ -150,7 +150,17 @@ cd web && pnpm typecheck && pnpm build
 - **SWAS 輕量應用伺服器**：並行 6／60 秒預算列出各地域實例與流量包用量，電源操作（start/stop/reboot），防火牆規則 CRUD（TCP/UDP/TCP+UDP/ICMP、CIDR 正規化）。
 - 建機選項／SWAS 清單快取 10 分鐘；所有寫入操作記錄於 `operation_log`，並刷新相關快取。
 
-所需 RAM 最小權限（只讀監控＋基本運維；第二輪寫入權限見下）：
+### 阿里雲網路資源（第三輪）
+
+在「阿里雲」頁切換「網路資源」分頁，並於「隱形扣費體檢」風險表提供一鍵清理：
+
+- **EIP 四步無損更換**：讀取雲端 12 項屬性 → 配置新 EIP（複製計費／頻寬／ISP／共享頻寬包，冪等 `ClientToken`）→ 綁定新 EIP 至同一實例 → 移出舊 EIP 共享頻寬包並卸載／依選項釋放；SSE 串流回報每一步，失敗時保留舊 IP 並提供回滾指引。`keepOldIp` 保留的舊 IP 會上鎖 10 分鐘，避免被體檢清理誤刪。
+- **共享頻寬包與 EIP 限速**：`DescribeCommonBandwidthPackages`、`ModifyEipAddressAttribute`（只改 Bandwidth／Name）。
+- **安全群組 CRUD 與 JIT 規則**：單條 Authorize／Revoke，支援 1h／3h／24h 臨時規則（描述標記 `[JIT:Nh]` 與到期時間），端口／CIDR／方向／優先序正規化。
+- **VPC／vSwitch 建立與刪除**：可一次建立 VPC＋vSwitch，或分開建立；ClientToken 保冪等。
+- **體檢一鍵清理**：釋放閒置 EIP／未掛載雲碟／孤兒快照；強制校驗地域歸屬、刪除保護、舊 IP 回退鎖與二次確認（`confirm=true`），清除 audit 快取。
+
+所需 RAM 最小權限（只讀監控＋基本運維；第二、三輪寫入權限見下）：
 
 ```json
 {
@@ -194,7 +204,14 @@ cd web && pnpm typecheck && pnpm build
       "swas-open:ListInstancesTrafficPackages", "swas-open:StartInstance",
       "swas-open:StopInstance", "swas-open:RebootInstance",
       "swas-open:ListFirewallRules", "swas-open:CreateFirewallRule",
-      "swas-open:CreateFirewallRules", "swas-open:DeleteFirewallRule"
+      "swas-open:CreateFirewallRules", "swas-open:DeleteFirewallRule",
+      "vpc:DescribeCommonBandwidthPackages", "vpc:AllocateEipAddress",
+      "vpc:AssociateEipAddress", "vpc:UnassociateEipAddress",
+      "vpc:ReleaseEipAddress", "vpc:ModifyEipAddressAttribute",
+      "vpc:AddCommonBandwidthPackageIp", "vpc:RemoveCommonBandwidthPackageIp",
+      "vpc:DescribeVpcs", "vpc:CreateVpc", "vpc:DeleteVpc",
+      "vpc:DescribeVSwitches", "vpc:CreateVSwitch", "vpc:DeleteVSwitch",
+      "ecs:AuthorizeSecurityGroupRule", "ecs:RevokeSecurityGroupRule"
     ],
     "Resource": "*"
   }]

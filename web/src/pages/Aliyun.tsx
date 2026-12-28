@@ -7,6 +7,7 @@ import { AliyunAuditPanel } from '@/components/aliyun-audit-panel'
 import { AliyunEcsCreate } from '@/components/aliyun-ecs-create'
 import { AliyunEcsResources } from '@/components/aliyun-ecs-resources'
 import { AliyunSwasPanel } from '@/components/aliyun-swas-panel'
+import { AliyunNetworkPanel } from '@/components/aliyun-network-panel'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
@@ -174,7 +175,7 @@ export default function AliyunPage() {
   const [schedule, setSchedule] = useState<ScheduleState | null>(null)
   const [settings, setSettings] = useState<{ interval: string; billing: string; mode: string } | null>(null)
   const [logs, setLogs] = useState<string[] | null>(null)
-  const [activeTab, setActiveTab] = useState<'instances' | 'health' | 'audit' | 'ecs-create' | 'ecs-resources' | 'swas'>('instances')
+  const [activeTab, setActiveTab] = useState<'instances' | 'health' | 'audit' | 'ecs-create' | 'ecs-resources' | 'swas' | 'network'>('instances')
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
 
   const load = useCallback(async () => {
@@ -372,6 +373,7 @@ export default function AliyunPage() {
     { id: 'ecs-create', label: 'ECS 建機' },
     { id: 'ecs-resources', label: 'ECS 資源' },
     { id: 'swas', label: 'SWAS 輕量' },
+    { id: 'network', label: '網路資源' },
   ]
 
   return (
@@ -418,7 +420,7 @@ export default function AliyunPage() {
         )
       ) : null}
 
-      {activeTab === 'ecs-create' || activeTab === 'ecs-resources' || activeTab === 'swas' ? (
+      {activeTab === 'ecs-create' || activeTab === 'ecs-resources' || activeTab === 'swas' || activeTab === 'network' ? (
         accounts.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
         ) : (
@@ -431,7 +433,8 @@ export default function AliyunPage() {
             {selectedAccountId ? (
               activeTab === 'ecs-create' ? <AliyunEcsCreate accountId={Number(selectedAccountId)} /> :
               activeTab === 'ecs-resources' ? <AliyunEcsResources accountId={Number(selectedAccountId)} /> :
-              <AliyunSwasPanel accountId={Number(selectedAccountId)} />
+              activeTab === 'swas' ? <AliyunSwasPanel accountId={Number(selectedAccountId)} /> :
+              <AliyunNetworkPanel accountId={Number(selectedAccountId)} />
             ) : null}
           </div>
         )
