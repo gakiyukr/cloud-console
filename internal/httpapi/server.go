@@ -143,6 +143,8 @@ type AliyunClient interface {
 	OpenCDTService() (string, error)
 	RebootInstance(region, instanceID string, forceStop bool) error
 	StopInstanceWithMode(region, instanceID, mode string, forceStop bool) error
+	StartInstance(region, instanceID string) error
+	DescribeInstance(region, instanceID string) (aliyun.Instance, error)
 	ModifyBandwidth(region, instanceID string, mbps int) error
 	QueryAccountBalance() (aliyun.AccountBalance, error)
 	QueryBillOverview(billingCycle string) (aliyun.BillOverview, error)
@@ -276,6 +278,7 @@ func New(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /api/metrics", s.HandleMetrics)
 	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("GET /api/auth/oidc/start", s.handleOIDCStart)
 	mux.HandleFunc("GET /api/auth/login", s.handleOIDCStart)
@@ -424,6 +427,12 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/vswitches", s.mutation(s.handleAliyunVSwitchCreate))
 	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}/vswitches/{vswitchId}", s.mutation(s.handleAliyunVSwitchDelete))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/audit/cleanup", s.mutation(s.handleAliyunAuditCleanup))
+	// 阿里雲第四輪編排與整合
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/orchestration/plan", s.mutation(s.handleAliyunOrchestrationPlan))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/probe", s.mutation(s.handleAliyunProbe))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/dns/update", s.mutation(s.handleAliyunDNSUpdate))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/notify/test", s.mutation(s.handleAliyunNotifyTest))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/ram/audit", s.protected(s.handleAliyunRAMAudit))
 	// 阿里雲 SWAS 輕量應用伺服器（第二輪）
 	mux.HandleFunc("GET /api/aliyun-accounts/{id}/swas", s.protected(s.handleAliyunSWASList))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/swas/{region}/{instanceId}/power", s.mutation(s.handleAliyunSWASPower))

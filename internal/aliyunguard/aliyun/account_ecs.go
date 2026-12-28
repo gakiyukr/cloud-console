@@ -4,6 +4,7 @@ package aliyun
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -183,6 +184,32 @@ func (a *Account) RebootInstance(region, instanceID string, forceStop bool) erro
 	}
 	_, err := a.call(a.ecs(region), "RebootInstance", params)
 	return err
+}
+
+// StartInstance 啟動 ECS 實例。
+func (a *Account) StartInstance(region, instanceID string) error {
+	_, err := a.call(a.ecs(region), "StartInstance", map[string]string{
+		"RegionId": region, "InstanceId": instanceID,
+	})
+	return err
+}
+
+// DescribeInstance 查詢單一 ECS 實例的完整屬性。
+func (a *Account) DescribeInstance(region, instanceID string) (Instance, error) {
+	if err := ValidateRegion(region); err != nil {
+		return Instance{}, err
+	}
+	data, err := a.call(a.ecs(region), "DescribeInstances", map[string]string{
+		"RegionId": region, "InstanceId.1": instanceID,
+	})
+	if err != nil {
+		return Instance{}, err
+	}
+	rows := toMaps(listField(data, "Instances", "Instance"))
+	if len(rows) == 0 {
+		return Instance{}, fmt.Errorf("找不到實例 %s", instanceID)
+	}
+	return instanceFromMap(region, rows[0]), nil
 }
 
 // StopInstanceWithMode 以指定停機模式關機：

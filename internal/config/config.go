@@ -28,6 +28,7 @@ type Config struct {
 	CookieSecure  bool
 	EncryptionKey string // Base64 編碼的 32 bytes AES 主金鑰
 	SetupToken    string // OOBE /setup 的一次性設定權杖；空值代表停用
+	MetricsAPIKey string // Prometheus /api/metrics 的 Bearer API Key；空值代表停用 Bearer
 	OIDC          OIDC
 }
 
@@ -40,6 +41,7 @@ func Load() (Config, error) {
 		CookieSecure:  envBool("COOKIE_SECURE", true),
 		EncryptionKey: os.Getenv("CREDENTIAL_ENCRYPTION_KEY"),
 		SetupToken:    os.Getenv("SETUP_TOKEN"),
+		MetricsAPIKey: os.Getenv("METRICS_API_KEY"),
 		OIDC: OIDC{
 			Issuer:       os.Getenv("OIDC_ISSUER"),
 			ClientID:     os.Getenv("OIDC_CLIENT_ID"),

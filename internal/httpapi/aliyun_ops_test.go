@@ -59,6 +59,18 @@ func (f *fakeAliyun) ListRegions() ([]string, error) { return f.regions, nil }
 func (f *fakeAliyun) ListInstances(region string) ([]aliyun.Instance, error) {
 	return f.instances[region], nil
 }
+func (f *fakeAliyun) StartInstance(region, instanceID string) error {
+	f.ops = append(f.ops, "StartInstance:"+region+":"+instanceID)
+	return nil
+}
+func (f *fakeAliyun) DescribeInstance(region, instanceID string) (aliyun.Instance, error) {
+	for _, inst := range f.instances[region] {
+		if inst.InstanceID == instanceID {
+			return inst, nil
+		}
+	}
+	return aliyun.Instance{InstanceID: instanceID, Region: region}, nil
+}
 func (f *fakeAliyun) ListEIPs(region, status string) ([]aliyun.EIP, error) {
 	out := make([]aliyun.EIP, 0, len(f.eips[region]))
 	for _, eip := range f.eips[region] {

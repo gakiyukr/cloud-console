@@ -160,7 +160,19 @@ cd web && pnpm typecheck && pnpm build
 - **VPC／vSwitch 建立與刪除**：可一次建立 VPC＋vSwitch，或分開建立；ClientToken 保冪等。
 - **體檢一鍵清理**：釋放閒置 EIP／未掛載雲碟／孤兒快照；強制校驗地域歸屬、刪除保護、舊 IP 回退鎖與二次確認（`confirm=true`），清除 audit 快取。
 
-所需 RAM 最小權限（只讀監控＋基本運維；第二、三輪寫入權限見下）：
+### 阿里雲編排與整合（第四輪）
+
+在「阿里雲」頁切換「編排與整合」分頁：
+
+- **多機輪換編排**：Shift 日／月排班、Balance 整點流量均衡、Composite 複合條件（AND／OR，支援流量百分比／GB、Running、探活、月費），先 DryRun 試算再確認套用。
+- **月費預算接力／均攤**：國際站 `RoundDownDiscount` 抹零僅顯示、不扣減預算觸發值；超預算時可接力到下一台或均攤。
+- **臨界自動限速緩衝**：Opt-In（預設 85% → 50 Mbps），流量回落後可恢復頻寬；套用時依 EIP 或實例公網頻寬調整。
+- **SSRF 防護業務探活**：HTTP/HTTPS 與 TCP，拒絕私網、回環、link-local、CGNAT 與雲端中繼資料位址，禁止重定向、錯誤訊息脫敏。
+- **DNS 聯動**：Cloudflare／AliDNS／DNSPod／華為 DNS，A／AAAA／BOTH，更新後可選 Cloudflare DoH 核验。
+- **通知與審計**：Bark／Webhook／SMTP／Telegram 通道＋免打擾時段（支援跨午夜與緊急覆蓋）；RAM `ListAccessKeys` AK 帳齡 >180 天預警。
+- **Prometheus 指標**：`GET /api/metrics`，接受 `METRICS_API_KEY` Bearer 或管理 session；標籤匿名化（僅帳號數、失敗數與編排 gauge）。
+
+所需 RAM 最小權限（只讀監控＋基本運維；第二～四輪寫入權限見下）：
 
 ```json
 {
@@ -211,7 +223,9 @@ cd web && pnpm typecheck && pnpm build
       "vpc:AddCommonBandwidthPackageIp", "vpc:RemoveCommonBandwidthPackageIp",
       "vpc:DescribeVpcs", "vpc:CreateVpc", "vpc:DeleteVpc",
       "vpc:DescribeVSwitches", "vpc:CreateVSwitch", "vpc:DeleteVSwitch",
-      "ecs:AuthorizeSecurityGroupRule", "ecs:RevokeSecurityGroupRule"
+      "ecs:AuthorizeSecurityGroupRule", "ecs:RevokeSecurityGroupRule",
+      "ecs:StartInstance", "ecs:DescribeInstances",
+      "ram:ListAccessKeys"
     ],
     "Resource": "*"
   }]
