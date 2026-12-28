@@ -90,7 +90,7 @@ func TestOperationLogsAndRegions(t *testing.T) {
 		t.Fatalf("ListOperationLogs: %v %v", logs, err)
 	}
 
-	aliyunAccount, err := CreateAliyunAccount(conn, "aliyun", "AK", "c", "i", "hint", "cn-hongkong", true)
+	aliyunAccount, err := CreateAliyunAccount(conn, "aliyun", "AK", "c", "i", "hint", "cn-hongkong", "international", true)
 	if err != nil {
 		t.Fatal(err)
 	}

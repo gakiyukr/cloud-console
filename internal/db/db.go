@@ -52,6 +52,7 @@ func Migrate(conn *sql.DB) error {
 		{8, "migrations/0008_share_oci.sql"},
 		{9, "migrations/0009_aliyun_accounts.sql"},
 		{10, "migrations/0010_operation_log_aliyun.sql"},
+		{11, "migrations/0011_aliyun_account_site.sql"},
 	}
 	for _, step := range steps {
 		if version >= step.version {

@@ -55,6 +55,112 @@ var aliyunListTraffic = func(ak, sk string) (float64, error) {
 	return aliyun.ListCdtInternetTraffic(ak, sk)
 }
 
+// 以下鉤子預設為 nil：nil 時單輪不額外呼叫阿里雲 API，完全沿用舊行為；
+// 主程式（cmd/cloud-console）會把它們接上 aliyun.Account 的新 API。
+var (
+	aliyunCDTStatusFn        func(ak, sk string) aliyun.CDTServiceStatus
+	aliyunTrafficBreakdownFn func(ak, sk string) ([]aliyun.CDTRegionTraffic, error)
+	aliyunInstanceRatesFn    func(ak, sk, region string, ids []string) (map[string]float64, error)
+)
+
+// cdtStatusCache 是單輪內以憑證為 key 的 CDT 狀態快取（含失敗負快取）。
+type cdtStatusCacheEntry struct {
+	status aliyun.CDTServiceStatus
+}
+
+// cdtStatusForCycle 回傳此憑證本輪的 CDT 開通狀態；未接線時回 Known=false。
+func cdtStatusForCycle(ak, sk string, cache map[string]cdtStatusCacheEntry) aliyun.CDTServiceStatus {
+	if aliyunCDTStatusFn == nil {
+		return aliyun.CDTServiceStatus{}
+	}
+	sum := sha256.Sum256([]byte(ak + "\x00" + sk))
+	key := string(sum[:])
+	if cache != nil {
+		if entry, ok := cache[key]; ok {
+			return entry.status
+		}
+	}
+	status := aliyunCDTStatusFn(ak, sk)
+	if cache != nil {
+		cache[key] = cdtStatusCacheEntry{status: status}
+	}
+	return status
+}
+
+// breakdownCache 是單輪內以憑證為 key 的 CDT 流量明細快取。
+type breakdownCacheEntry struct {
+	breakdown []aliyun.CDTRegionTraffic
+	err       error
+}
+
+// poolTrafficForCycle 回傳指定地域所屬流量池的用量（GB）；
+// 取不到明細時回 (0, false)，呼叫端退回帳號總量。
+func poolTrafficForCycle(ak, sk, region string, cache map[string]breakdownCacheEntry) (float64, bool) {
+	if aliyunTrafficBreakdownFn == nil {
+		return 0, false
+	}
+	sum := sha256.Sum256([]byte(ak + "\x00" + sk))
+	key := string(sum[:])
+	var entry breakdownCacheEntry
+	if cache != nil {
+		if cached, ok := cache[key]; ok {
+			entry = cached
+		} else {
+			entry.breakdown, entry.err = aliyunTrafficBreakdownFn(ak, sk)
+			cache[key] = entry
+		}
+	} else {
+		entry.breakdown, entry.err = aliyunTrafficBreakdownFn(ak, sk)
+	}
+	if entry.err != nil || entry.breakdown == nil {
+		return 0, false
+	}
+	return aliyun.PoolTraffic(entry.breakdown, aliyun.TrafficPool(region)), true
+}
+
+// prefetchTrafficRates 依 (ak,sk,region) 分組批量查 CMS 即時出向速率；
+// 失敗靜默略過（僅供顯示，不參與開關機決策）。
+func prefetchTrafficRates(users []map[string]any) map[string]float64 {
+	if aliyunInstanceRatesFn == nil || len(users) == 0 {
+		return nil
+	}
+	type group struct {
+		ak, sk, region string
+		ids            []string
+	}
+	groups := map[string]*group{}
+	order := []string{}
+	for _, user := range users {
+		ak, sk := config.GetStr(user, "ak"), config.GetStr(user, "sk")
+		region, id := config.GetStr(user, "region"), config.GetStr(user, "instance_id")
+		if id == "" {
+			continue
+		}
+		key := ak + "\x00" + sk + "\x00" + region
+		g, ok := groups[key]
+		if !ok {
+			g = &group{ak: ak, sk: sk, region: region}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.ids = append(g.ids, id)
+	}
+	out := map[string]float64{}
+	for _, key := range order {
+		g := groups[key]
+		rates, err := aliyunInstanceRatesFn(g.ak, g.sk, g.region, g.ids)
+		if err != nil {
+			continue
+		}
+		for _, id := range g.ids {
+			if rate, ok := rates[id]; ok {
+				out[statusCacheKey(g.ak, g.sk, g.region, id)] = rate
+			}
+		}
+	}
+	return out
+}
+
 // statusCacheKey 批量狀態快取的 key：憑證 + region + 實例 ID，對應 ecs_status_cache_key()。
 func statusCacheKey(ak, sk, region, instanceID string) string {
 	return ak + "\x00" + sk + "\x00" + region + "\x00" + instanceID
@@ -202,12 +308,16 @@ func RunCycle(paths config.Paths, cfg, st map[string]any, dryRun, noNotify bool)
 
 	ecsCache := prefetchStatuses(users)
 	cdtCache := map[string]cachedTraffic{}
+	cdtStatusCache := map[string]cdtStatusCacheEntry{}
+	breakdownCache := map[string]breakdownCacheEntry{}
+	rateCache := prefetchTrafficRates(users)
 	results := make([]*CheckResult, 0, len(users))
 	for _, user := range users {
 		instanceID := config.GetStr(user, "instance_id")
 		prev, _ := prevInstances[instanceID].(map[string]any)
 		action := ScheduleTransition(user, prev, now)
-		result := CheckOne(user, cfg, dryRun, now, action, cdtCache, ecsCache, st, monthlyDue && !dryRun)
+		result := CheckOneWithContext(user, cfg, dryRun, now, action, cdtCache, ecsCache, st, monthlyDue && !dryRun,
+			cdtStatusCache, breakdownCache, rateCache)
 		results = append(results, result)
 		// per-instance 獨立日誌（instance_log_enabled 時逐筆寫入）
 		WriteInstanceLog(paths, user, CheckResultEntry(result), dryRun, "周期检测")
@@ -305,18 +415,24 @@ func updateState(
 	for _, item := range results {
 		previous, _ := instances[item.InstanceID].(map[string]any)
 		instanceState := map[string]any{
-			"name":            item.Name,
-			"traffic_gb":      item.TrafficGB,
-			"limit_gb":        item.LimitGB,
-			"status_after":    item.StatusAfter,
-			"bill_amount":     item.BillAmount,
-			"bill_currency":   item.BillCurrency,
-			"bill_error":      nilIfEmpty(item.BillError),
-			"bill_checked_at": item.BillCheckedAt,
-			"bill_from_cache": item.BillFromCache,
-			"level":           item.Level,
-			"message":         item.Message,
-			"checked_at":      startedAt.Format(xtime.ISOFormat),
+			"cdt_enabled":      item.CDTEnabled,
+			"cdt_known":        item.CDTKnown,
+			"cdt_error":        nilIfEmpty(item.CDTError),
+			"pool":             item.Pool,
+			"free_quota_gb":    item.FreeQuotaGB,
+			"traffic_out_mbps": item.TrafficOutMbps,
+			"name":             item.Name,
+			"traffic_gb":       item.TrafficGB,
+			"limit_gb":         item.LimitGB,
+			"status_after":     item.StatusAfter,
+			"bill_amount":      item.BillAmount,
+			"bill_currency":    item.BillCurrency,
+			"bill_error":       nilIfEmpty(item.BillError),
+			"bill_checked_at":  item.BillCheckedAt,
+			"bill_from_cache":  item.BillFromCache,
+			"level":            item.Level,
+			"message":          item.Message,
+			"checked_at":       startedAt.Format(xtime.ISOFormat),
 		}
 		if !dryRun && !item.Paused {
 			if item.ScheduleEnabled {
@@ -395,4 +511,16 @@ func acquireCycleLock(paths config.Paths) (func(), bool) {
 	_, _ = f.WriteString(fmt.Sprintf("pid=%d\n", os.Getpid()))
 	_ = f.Close()
 	return func() { _ = os.Remove(lockPath) }, true
+}
+
+// WireAccountAPIs 接上 aliyun.Account 的 CDT 狀態／流量明細／CMS 速率 API；
+// 由主程式呼叫一次，讓守護在每輪檢測中使用這些資料（未呼叫時完全維持舊行為）。
+func WireAccountAPIs() {
+	aliyunCDTStatusFn = func(ak, sk string) aliyun.CDTServiceStatus {
+		return aliyun.NewAccount(ak, sk, "").GetCDTServiceStatus()
+	}
+	aliyunTrafficBreakdownFn = aliyun.ListCdtInternetTrafficBreakdown
+	aliyunInstanceRatesFn = func(ak, sk, region string, ids []string) (map[string]float64, error) {
+		return aliyun.InstancesOutboundMbps(ak, sk, region, ids)
+	}
 }

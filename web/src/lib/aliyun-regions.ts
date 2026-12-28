@@ -30,3 +30,8 @@ export function aliyunRegionLabel(region: string): string {
   const name = ALIYUN_REGION_NAMES[region]
   return name ? `${region} ${name}` : region
 }
+
+/** 中國內地流量池（cn-* 但不含香港），與後端 aliyun.IsMainlandRegion 一致。 */
+export function aliyunIsMainland(region: string): boolean {
+  return region.startsWith('cn-') && region !== 'cn-hongkong'
+}

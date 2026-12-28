@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	aliyun "github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
 	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
 	"github.com/gakiyukr/cloud-console/internal/auth"
 	"github.com/gakiyukr/cloud-console/internal/config"
@@ -128,6 +129,27 @@ type OCIClient interface {
 	SetIAMNotificationRecipients(ctx context.Context, region string, recipients []string) ([]string, error)
 }
 
+// AliyunClient 是單一阿里雲帳號的操作能力（健康／體檢／實例運維）；測試可注入 fake。
+type AliyunClient interface {
+	ListRegions() ([]string, error)
+	ListInstances(region string) ([]aliyun.Instance, error)
+	ListEIPs(region, status string) ([]aliyun.EIP, error)
+	ListDisks(region, status string) ([]aliyun.Disk, error)
+	ListSnapshots(region, status string) ([]aliyun.Snapshot, error)
+	ListInstanceHistoryEvents(region string) ([]aliyun.InstanceEvent, error)
+	InstancesOutboundMbps(region string, targets []aliyun.CMSTarget, now time.Time) (map[string]float64, error)
+	GetCDTServiceStatus() aliyun.CDTServiceStatus
+	ListCDTTrafficBreakdown() ([]aliyun.CDTRegionTraffic, error)
+	OpenCDTService() (string, error)
+	RebootInstance(region, instanceID string, forceStop bool) error
+	StopInstanceWithMode(region, instanceID, mode string, forceStop bool) error
+	ModifyBandwidth(region, instanceID string, mbps int) error
+	QueryAccountBalance() (aliyun.AccountBalance, error)
+	QueryBillOverview(billingCycle string) (aliyun.BillOverview, error)
+	QueryCashCoupons() ([]aliyun.CashCoupon, error)
+	QueryResourcePackageInstances() ([]aliyun.ResourcePackage, error)
+}
+
 // AWSCredentials 是解密後的 AWS 憑證（CLI 子進程以環境變數注入）。
 type AWSCredentials struct {
 	AccessKeyID     string
@@ -149,6 +171,7 @@ type Deps struct {
 	AWSFactory           func(ctx context.Context, account store.AWSAccount) (AWSClient, error)
 	AWSCredentialFactory func(account store.AWSAccount) (AWSCredentials, error)
 	OCIFactory           func(account store.OCIAccount) (OCIClient, error)
+	AliyunFactory        func(account store.AliyunAccount) (AliyunClient, error)
 }
 
 // Server 是 HTTP 處理器。
@@ -164,6 +187,19 @@ type Server struct {
 	// cliMu 保護 SSE 寫入（stdout/stderr 兩個幫浦 goroutine 共用 stream）。
 	cliMu  sync.Mutex
 	cliSem chan struct{}
+	// aliyunMu 保護阿里雲帳號健康／體檢的記憶體快取（key 為帳號 ID）。
+	aliyunMu       sync.Mutex
+	aliyunHealth   map[int64]aliyunCacheEntry
+	aliyunAudit    map[int64]aliyunCacheEntry
+	aliyunEvents   map[int64]aliyunCacheEntry
+	aliyunScanning map[int64]bool
+}
+
+// aliyunCacheEntry 是一次阿里雲查詢的快取結果；hadError 時效縮短以利重試。
+type aliyunCacheEntry struct {
+	at       time.Time
+	payload  map[string]any
+	hadError bool
 }
 
 // shareRateWindow 是單一 IP 的滑動分鐘計數。
@@ -182,6 +218,8 @@ func New(deps Deps) http.Handler {
 	s := &Server{
 		deps: deps, shareJobs: map[string]*shareJob{}, cliSem: make(chan struct{}, 2),
 		shareRateMap: map[string]shareRateWindow{},
+		aliyunHealth: map[int64]aliyunCacheEntry{}, aliyunAudit: map[int64]aliyunCacheEntry{},
+		aliyunEvents: map[int64]aliyunCacheEntry{}, aliyunScanning: map[int64]bool{},
 	}
 	mux := http.NewServeMux()
 
@@ -283,6 +321,14 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/aliyun-accounts", s.mutation(s.handleAliyunAccountCreate))
 	mux.HandleFunc("PUT /api/aliyun-accounts/{id}", s.mutation(s.handleAliyunAccountUpdate))
 	mux.HandleFunc("DELETE /api/aliyun-accounts/{id}", s.mutation(s.handleAliyunAccountDelete))
+	// 阿里雲帳號：CDT 自檢／流量池／費用（health）、隱形扣費體檢（audit）、系統事件與實例運維。
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/health", s.protected(s.handleAliyunAccountHealth))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/cdt/open", s.mutation(s.handleAliyunOpenCDT))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/audit", s.protected(s.handleAliyunAccountAudit))
+	mux.HandleFunc("GET /api/aliyun-accounts/{id}/events", s.protected(s.handleAliyunAccountEvents))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/reboot", s.mutation(s.handleAliyunInstanceReboot))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/stop-mode", s.mutation(s.handleAliyunInstanceStopMode))
+	mux.HandleFunc("PUT /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/bandwidth", s.mutation(s.handleAliyunInstanceBandwidth))
 	mux.HandleFunc("POST /api/oci-accounts", s.mutation(s.handleOCIAccountsCreate))
 	mux.HandleFunc("PUT /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsUpdate))
 	mux.HandleFunc("DELETE /api/oci-accounts/{id}", s.mutation(s.handleOCIAccountsDelete))

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Cloud, Loader2, Pencil, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react'
+import { Chip } from '@/components/chip'
+import { CustomSelect } from '@/components/ui/select'
+import { AliyunAccountHealth } from '@/components/aliyun-account-health'
+import { AliyunAuditPanel } from '@/components/aliyun-audit-panel'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
@@ -24,6 +28,12 @@ type GuardInstance = {
   bill_currency?: string | null
   bill_error?: string | null
   checked_at?: string | null
+  cdt_enabled?: boolean | null
+  cdt_known?: boolean | null
+  cdt_error?: string | null
+  pool?: string | null
+  free_quota_gb?: number | null
+  traffic_out_mbps?: number | null
   schedule_enabled: boolean
   schedule_start_time: string
   schedule_stop_time: string
@@ -161,6 +171,8 @@ export default function AliyunPage() {
   const [schedule, setSchedule] = useState<ScheduleState | null>(null)
   const [settings, setSettings] = useState<{ interval: string; billing: string; mode: string } | null>(null)
   const [logs, setLogs] = useState<string[] | null>(null)
+  const [activeTab, setActiveTab] = useState<'instances' | 'health' | 'audit'>('instances')
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('')
 
   const load = useCallback(async () => {
     const response = await apiFetch('/api/guard/status')
@@ -172,7 +184,12 @@ export default function AliyunPage() {
     let cancelled = false
     apiFetch('/api/aliyun-accounts')
       .then(response => response.ok ? readJson<{ accounts?: Array<{ id: number; name: string; enabled: boolean }> }>(response) : null)
-      .then(payload => { if (!cancelled && payload) setAccounts(payload.accounts ?? []) })
+      .then(payload => {
+        if (cancelled || !payload) return
+        const enabled = (payload.accounts ?? []).filter(account => account.enabled)
+        setAccounts(enabled)
+        setSelectedAccountId(previous => previous || (enabled[0] ? String(enabled[0].id) : ''))
+      })
       .catch(() => undefined)
     load()
       .catch(error => { if (!cancelled) toastDanger(error instanceof Error ? error.message : '載入守護狀態失敗') })
@@ -345,9 +362,57 @@ export default function AliyunPage() {
   }
 
   const instances = status?.instances ?? []
+  const tabs: Array<{ id: typeof activeTab; label: string }> = [
+    { id: 'instances', label: '守護實例' },
+    { id: 'health', label: '帳號與費用' },
+    { id: 'audit', label: '隱形扣費體檢' },
+  ]
 
   return (
     <div className="grid gap-5">
+      <nav aria-label="阿里雲功能" className="flex gap-1 overflow-x-auto border-b pb-2">
+        {tabs.map(tab => (
+          <button key={tab.id} type="button" aria-current={activeTab === tab.id ? 'page' : undefined}
+            onClick={() => setActiveTab(tab.id)}
+            className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+              activeTab === tab.id ? 'bg-accent text-accent-foreground' : 'text-muted hover:bg-default hover:text-foreground'
+            }`}>
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {activeTab === 'health' ? (
+        accounts.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="w-72">
+              <CustomSelect id="aliyun-health-account" value={selectedAccountId}
+                options={accounts.map(account => ({ value: String(account.id), label: account.name }))}
+                onChange={setSelectedAccountId} />
+            </div>
+            {selectedAccountId ? <AliyunAccountHealth accountId={Number(selectedAccountId)} /> : null}
+          </div>
+        )
+      ) : null}
+
+      {activeTab === 'audit' ? (
+        accounts.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="w-72">
+              <CustomSelect id="aliyun-audit-account" value={selectedAccountId}
+                options={accounts.map(account => ({ value: String(account.id), label: account.name }))}
+                onChange={setSelectedAccountId} />
+            </div>
+            {selectedAccountId ? <AliyunAuditPanel accountId={Number(selectedAccountId)} /> : null}
+          </div>
+        )
+      ) : null}
+
+      <div className={activeTab === 'instances' ? 'grid gap-5' : 'hidden'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> 阿里雲守護</h1>
@@ -407,12 +472,12 @@ export default function AliyunPage() {
               <tr>
                 <th className="p-3">名稱 / ID</th><th className="p-3">地區</th><th className="p-3">狀態</th>
                 <th className="p-3">流量</th><th className="p-3">帳單</th><th className="p-3">排程</th>
-                <th className="p-3">最近訊息</th><th className="p-3 text-right">操作</th>
+                <th className="p-3">CDT / 即時</th><th className="p-3">最近訊息</th><th className="p-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {instances.length === 0 ? (
-                <tr><td colSpan={8} className="p-6 text-center text-default-500">尚未設定阿里雲實例。</td></tr>
+                <tr><td colSpan={9} className="p-6 text-center text-default-500">尚未設定阿里雲實例。</td></tr>
               ) : instances.map(item => (
                 <tr key={item.instance_id} className="border-b last:border-0">
                   <td className="p-3">
@@ -425,6 +490,15 @@ export default function AliyunPage() {
                   </td>
                   <td className="p-3">
                     {typeof item.traffic_gb === 'number' ? item.traffic_gb.toFixed(2) : '-'} / {item.limit_gb.toFixed(2)} GB
+                    {item.free_quota_gb ? <span className="block text-xs text-default-500">池配額 {item.free_quota_gb} GB</span> : null}
+                  </td>
+                  <td className="p-3 text-xs">
+                    {item.cdt_known ? (
+                      item.cdt_enabled ? <Chip size="sm" variant="soft">CDT 已開</Chip> : <Chip size="sm" variant="primary">未開 CDT</Chip>
+                    ) : <span className="text-default-500">CDT 待複核</span>}
+                    {typeof item.traffic_out_mbps === 'number' ? (
+                      <span className="mt-1 block font-mono text-default-500">{item.traffic_out_mbps.toFixed(1)} Mbps</span>
+                    ) : null}
                   </td>
                   <td className="p-3">
                     {typeof item.bill_amount === 'number' ? `${item.bill_currency || ''} ${item.bill_amount.toFixed(2)}` : '-'}
@@ -457,6 +531,8 @@ export default function AliyunPage() {
           </table>
         </Card.Content>
       </Card>
+
+      </div>
 
       {form && (
         <ModalShell title={form.index === undefined ? '新增阿里雲實例' : `編輯 ${form.name}`} onClose={() => setForm(null)}>

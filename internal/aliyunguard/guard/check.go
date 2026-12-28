@@ -10,6 +10,7 @@ package guard
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
@@ -50,6 +51,13 @@ type CheckResult struct {
 	ScheduleTimezone  string   `json:"schedule_timezone"`
 	ScheduleTarget    any      `json:"schedule_target"`
 	ScheduleEvent     string   `json:"schedule_event"`
+	// CDT 服務狀態與流量池（唯讀觀測；未開通時提升為 warning，不改既有開關機門檻）。
+	CDTEnabled     *bool    `json:"cdt_enabled,omitempty"`
+	CDTKnown       bool     `json:"cdt_known,omitempty"`
+	CDTError       string   `json:"cdt_error,omitempty"`
+	Pool           string   `json:"pool,omitempty"`
+	FreeQuotaGB    *float64 `json:"free_quota_gb,omitempty"`
+	TrafficOutMbps *float64 `json:"traffic_out_mbps,omitempty"`
 }
 
 // CheckOne 執行單一實例檢測。
@@ -68,6 +76,26 @@ func CheckOne(
 	ecsCache map[string]statusResult,
 	billingState map[string]any,
 	forceBillingRefresh bool,
+) *CheckResult {
+	return CheckOneWithContext(user, cfg, dryRun, now, scheduledAction,
+		cdtCache, ecsCache, billingState, forceBillingRefresh, nil, nil, nil)
+}
+
+// CheckOneWithContext 在 CheckOne 基礎上額外接受 CDT 狀態／流量明細／CMS 速率快取；
+// 三個快取為 nil 時完全退回舊行為。
+func CheckOneWithContext(
+	user map[string]any,
+	cfg map[string]any,
+	dryRun bool,
+	now time.Time,
+	scheduledAction string,
+	cdtCache map[string]cachedTraffic,
+	ecsCache map[string]statusResult,
+	billingState map[string]any,
+	forceBillingRefresh bool,
+	cdtStatusCache map[string]cdtStatusCacheEntry,
+	breakdownCache map[string]breakdownCacheEntry,
+	rateCache map[string]float64,
 ) *CheckResult {
 	name := config.GetStr(user, "name")
 	if name == "" {
@@ -118,7 +146,32 @@ func CheckOne(
 		res.Errors = append(res.Errors, fmt.Sprintf("CDT 流量查询失败: %v", err))
 		Logger.Errorf("[%s] CDT 流量查询失败: %v", name, err)
 	} else {
+		// 混用內地/非內地地域的帳號，以所屬流量池用量做決策口徑；
+		// 取不到明細時退回原有的帳號總量（現有測試與舊設定不受影響）。
+		pool := aliyun.TrafficPool(region)
+		res.Pool = pool
+		if poolGB, ok := poolTrafficForCycle(ak, sk, region, breakdownCache); ok {
+			traffic = poolGB
+		}
+		quota := aliyun.PoolFreeGB(pool)
+		res.FreeQuotaGB = &quota
 		res.TrafficGB = &traffic
+	}
+
+	// CDT 開通狀態（單輪快取）：未開通時 Concrete 流量按高價計費且沒有免費額度。
+	cdtStatus := cdtStatusForCycle(ak, sk, cdtStatusCache)
+	res.CDTKnown = cdtStatus.Known
+	res.CDTError = cdtStatus.Error
+	if cdtStatus.Known {
+		enabled := cdtStatus.Enabled
+		res.CDTEnabled = &enabled
+	}
+
+	// 即時出向速率（CMS）：僅供顯示，不參與開關機決策。
+	if rateCache != nil {
+		if rate, ok := rateCache[statusCacheKey(ak, sk, region, instanceID)]; ok {
+			res.TrafficOutMbps = &rate
+		}
 	}
 
 	// ECS 狀態查詢：優先取本輪批量結果
@@ -333,6 +386,16 @@ func CheckOne(
 
 	if len(res.Errors) > 0 {
 		res.Level = "error"
+	}
+	// 未開通 CDT 代表高費陷阱；提升為 warning 讓 events 模式通知，
+	// 並在決策訊息後附註（此處位於流程尾段，避免被一般分支覆蓋）。
+	if res.CDTEnabled != nil && !*res.CDTEnabled {
+		if res.Level == "ok" {
+			res.Level = "warning"
+		}
+		if !strings.Contains(res.Message, "未開通 CDT") {
+			res.Message += "；未開通 CDT：公網流量按一般高價計費且無免費額度"
+		}
 	}
 	Logger.Printf("[%s] 流量 %.2f/%.2f GB，状态 %s，结果: %s", name, traffic, limit, statusBefore, res.Message)
 	return res

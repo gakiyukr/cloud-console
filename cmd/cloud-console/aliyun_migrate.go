@@ -58,7 +58,7 @@ func migrateAliyunAccounts(conn *sql.DB, key []byte, paths guardconfig.Paths) {
 			if err != nil {
 				continue
 			}
-			createdAccount, err := store.CreateAliyunAccount(conn, name, ak, ciphertext, iv, lastN(sk, 4), region, true)
+			createdAccount, err := store.CreateAliyunAccount(conn, name, ak, ciphertext, iv, lastN(sk, 4), region, "", true)
 			if err != nil {
 				continue
 			}

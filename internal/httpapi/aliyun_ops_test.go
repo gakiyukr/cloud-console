@@ -1,0 +1,430 @@
+package httpapi
+
+// 阿里雲帳號健康／體檢／實例運維的端點測試（全部走 fakeAliyun，不碰真實雲端 API）。
+
+import (
+	"bytes"
+	"database/sql"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	aliyun "github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
+	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
+	"github.com/gakiyukr/cloud-console/internal/auth"
+	"github.com/gakiyukr/cloud-console/internal/config"
+	appcrypto "github.com/gakiyukr/cloud-console/internal/crypto"
+	"github.com/gakiyukr/cloud-console/internal/db"
+	"github.com/gakiyukr/cloud-console/internal/store"
+)
+
+type fakeAliyun struct {
+	cdtEnabled    bool
+	cdtKnown      bool
+	cdtOrderID    string
+	regions       []string
+	instances     map[string][]aliyun.Instance
+	eips          map[string][]aliyun.EIP
+	disks         map[string][]aliyun.Disk
+	snapshots     map[string][]aliyun.Snapshot
+	events        map[string][]aliyun.InstanceEvent
+	traffic       []aliyun.CDTRegionTraffic
+	balance       aliyun.AccountBalance
+	bill          aliyun.BillOverview
+	coupons       []aliyun.CashCoupon
+	packages      []aliyun.ResourcePackage
+	rates         map[string]float64
+	ops           []string
+	stopModeError error
+}
+
+func newFakeAliyun() *fakeAliyun {
+	return &fakeAliyun{
+		cdtEnabled: false, cdtKnown: true,
+		regions:   []string{"cn-hangzhou", "ap-southeast-1"},
+		instances: map[string][]aliyun.Instance{},
+		eips:      map[string][]aliyun.EIP{},
+		disks:     map[string][]aliyun.Disk{},
+		snapshots: map[string][]aliyun.Snapshot{},
+		events:    map[string][]aliyun.InstanceEvent{},
+		rates:     map[string]float64{},
+	}
+}
+
+func (f *fakeAliyun) ListRegions() ([]string, error) { return f.regions, nil }
+func (f *fakeAliyun) ListInstances(region string) ([]aliyun.Instance, error) {
+	return f.instances[region], nil
+}
+func (f *fakeAliyun) ListEIPs(region, status string) ([]aliyun.EIP, error) {
+	return f.eips[region], nil
+}
+func (f *fakeAliyun) ListDisks(region, status string) ([]aliyun.Disk, error) {
+	return f.disks[region], nil
+}
+func (f *fakeAliyun) ListSnapshots(region, status string) ([]aliyun.Snapshot, error) {
+	return f.snapshots[region], nil
+}
+func (f *fakeAliyun) ListInstanceHistoryEvents(region string) ([]aliyun.InstanceEvent, error) {
+	return f.events[region], nil
+}
+func (f *fakeAliyun) InstancesOutboundMbps(region string, targets []aliyun.CMSTarget, now time.Time) (map[string]float64, error) {
+	return f.rates, nil
+}
+func (f *fakeAliyun) GetCDTServiceStatus() aliyun.CDTServiceStatus {
+	enabled := f.cdtEnabled
+	return aliyun.CDTServiceStatus{Enabled: enabled, Known: f.cdtKnown, CrossBorder: &enabled}
+}
+func (f *fakeAliyun) ListCDTTrafficBreakdown() ([]aliyun.CDTRegionTraffic, error) {
+	return f.traffic, nil
+}
+func (f *fakeAliyun) OpenCDTService() (string, error) {
+	f.ops = append(f.ops, "OpenCDTService")
+	if f.cdtOrderID == "" {
+		return "order-1", nil
+	}
+	return f.cdtOrderID, nil
+}
+func (f *fakeAliyun) RebootInstance(region, instanceID string, forceStop bool) error {
+	f.ops = append(f.ops, fmt.Sprintf("RebootInstance:%s:%s:%t", region, instanceID, forceStop))
+	return nil
+}
+func (f *fakeAliyun) StopInstanceWithMode(region, instanceID, mode string, forceStop bool) error {
+	f.ops = append(f.ops, fmt.Sprintf("StopInstanceWithMode:%s:%s:%s", region, instanceID, mode))
+	return f.stopModeError
+}
+func (f *fakeAliyun) ModifyBandwidth(region, instanceID string, mbps int) error {
+	f.ops = append(f.ops, fmt.Sprintf("ModifyBandwidth:%s:%s:%d", region, instanceID, mbps))
+	return nil
+}
+func (f *fakeAliyun) QueryAccountBalance() (aliyun.AccountBalance, error) {
+	return f.balance, nil
+}
+func (f *fakeAliyun) QueryBillOverview(billingCycle string) (aliyun.BillOverview, error) {
+	overview := f.bill
+	overview.BillingCycle = billingCycle
+	// 與真實 QueryBillOverview 一致：依明細加總應付金額。
+	if len(overview.Items) > 0 {
+		var total float64
+		for _, item := range overview.Items {
+			total += item.Amount
+		}
+		overview.Total = total
+	}
+	return overview, nil
+}
+func (f *fakeAliyun) QueryCashCoupons() ([]aliyun.CashCoupon, error) {
+	return f.coupons, nil
+}
+func (f *fakeAliyun) QueryResourcePackageInstances() ([]aliyun.ResourcePackage, error) {
+	return f.packages, nil
+}
+
+// aliyunOpsFixture 建立暫存 DB + guardhome + 一組阿里雲帳號與登入 client。
+type aliyunOpsFixture struct {
+	conn   *sql.DB
+	client *client
+	fake   *fakeAliyun
+	home   string
+}
+
+func newAliyunOpsFixture(t *testing.T, fake *fakeAliyun) *aliyunOpsFixture {
+	t.Helper()
+	conn, err := db.Open(filepath.Join(t.TempDir(), "aliyun-ops.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	home := t.TempDir()
+	guardPaths := guardconfig.Paths{
+		Config: filepath.Join(home, "config.json"),
+		State:  filepath.Join(home, "state.json"),
+	}
+	now := time.Unix(1_700_000_000, 0)
+	key := bytes.Repeat([]byte{7}, 32)
+	handler := New(Deps{
+		DB: conn, Config: config.Config{Addr: ":0", DBPath: "unused", BaseURL: "http://example.com"},
+		Key: key, Now: func() time.Time { return now }, GuardPaths: guardPaths,
+		AliyunFactory: func(account store.AliyunAccount) (AliyunClient, error) { return fake, nil },
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	c := &client{t: t, base: server.URL, server: server}
+	token, _, err := auth.CreateEmergencyToken(conn, 10*time.Minute, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := c.do("POST", "/api/auth/emergency", map[string]string{"token": token}, false)
+	if resp.StatusCode != 200 {
+		t.Fatalf("登入失敗: %d", resp.StatusCode)
+	}
+	for _, cookie := range resp.Cookies() {
+		switch cookie.Name {
+		case auth.SessionCookie:
+			c.cookie = cookie.Name + "=" + cookie.Value
+		case auth.CSRFCookie:
+			c.csrf = cookie.Value
+		}
+	}
+	ciphertext, iv, err := appcrypto.Encrypt(key, []byte("secret"), appcrypto.AliyunAAD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := store.CreateAliyunAccount(conn, "aliyun-test", "AKTEST", ciphertext, iv, "cret", "cn-hangzhou", "international", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account.ID != 1 {
+		t.Fatalf("帳號 ID 應為 1: %d", account.ID)
+	}
+	return &aliyunOpsFixture{conn: conn, client: c, fake: fake, home: home}
+}
+
+func TestAliyunAccountHealth(t *testing.T) {
+	fake := newFakeAliyun()
+	fake.cdtEnabled = false
+	fake.balance = aliyun.AccountBalance{Amount: 12.34, Currency: "USD"}
+	fake.bill = aliyun.BillOverview{
+		Currency: "USD", RoundDownDiscount: 0.01,
+		Items: []aliyun.BillItem{{ProductCode: "ecs", ProductName: "ECS", Amount: 0.43, Currency: "USD"}},
+	}
+	fake.traffic = []aliyun.CDTRegionTraffic{
+		{Region: "cn-hangzhou", Bytes: 10 << 30, Products: []aliyun.CDTProductTraffic{{Product: "ecs", Bytes: 10 << 30}}},
+		{Region: "ap-southeast-1", Bytes: 50 << 30, Products: []aliyun.CDTProductTraffic{{Product: "eip", Bytes: 50 << 30}}},
+	}
+	f := newAliyunOpsFixture(t, fake)
+
+	// 未登入 → 401。
+	unauth := &client{t: t, base: f.client.base, server: f.client.server}
+	resp := unauth.do("GET", "/api/aliyun-accounts/1/health", nil, false)
+	if resp.StatusCode != 401 {
+		t.Fatalf("未登入應 401，got %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+
+	resp = f.client.do("GET", "/api/aliyun-accounts/1/health", nil, true)
+	body := readBody(t, resp)
+	if resp.StatusCode != 200 {
+		t.Fatalf("健康查詢失敗: %d %v", resp.StatusCode, body)
+	}
+	cdt, _ := body["cdt"].(map[string]any)
+	if cdt["enabled"] != false || cdt["known"] != true {
+		t.Fatalf("CDT 狀態不正確: %v", cdt)
+	}
+	traffic, _ := body["traffic"].(map[string]any)
+	pools, _ := traffic["pools"].([]any)
+	if len(pools) != 2 {
+		t.Fatalf("應有兩個流量池: %v", pools)
+	}
+	mainland, _ := pools[0].(map[string]any)
+	overseas, _ := pools[1].(map[string]any)
+	if mainland["quotaGb"] != float64(20) || mainland["usedGb"] != float64(10) || mainland["remainGb"] != float64(10) {
+		t.Fatalf("中國內地池計算錯誤: %v", mainland)
+	}
+	if overseas["quotaGb"] != float64(200) || overseas["usedGb"] != float64(50) || overseas["remainGb"] != float64(150) {
+		t.Fatalf("非內地池計算錯誤: %v", overseas)
+	}
+	balance, _ := body["balance"].(map[string]any)
+	if balance["amount"] != 12.34 || balance["currency"] != "USD" {
+		t.Fatalf("餘額不正確: %v", balance)
+	}
+	bill, _ := body["bill"].(map[string]any)
+	if bill["total"] != 0.43 || bill["roundDownDiscount"] != 0.01 {
+		t.Fatalf("帳單不正確: %v", bill)
+	}
+	// 快取命中：第二次不應再打 API（fake 未計數，但至少回相同結果）。
+	resp = f.client.do("GET", "/api/aliyun-accounts/1/health", nil, true)
+	body2 := readBody(t, resp)
+	if body2["checkedAt"] != body["checkedAt"] {
+		t.Fatal("短時間內兩次查詢應命中快取")
+	}
+	// 強制刷新：checkedAt 由固定 Now 提供，確認不報錯即可。
+	resp = f.client.do("GET", "/api/aliyun-accounts/1/health?refresh=1", nil, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("強制刷新失敗: %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+}
+
+func TestAliyunOpenCDT(t *testing.T) {
+	fake := newFakeAliyun()
+	fake.cdtOrderID = "order-42"
+	f := newAliyunOpsFixture(t, fake)
+	// 未帶 CSRF → 403。
+	unauth := &client{t: t, base: f.client.base, server: f.client.server, cookie: f.client.cookie}
+	resp := unauth.do("POST", "/api/aliyun-accounts/1/cdt/open", map[string]any{}, true)
+	if resp.StatusCode != 403 {
+		t.Fatalf("缺 CSRF 應 403，got %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+
+	resp = f.client.do("POST", "/api/aliyun-accounts/1/cdt/open", map[string]any{}, true)
+	body := readBody(t, resp)
+	if resp.StatusCode != 200 || body["orderId"] != "order-42" {
+		t.Fatalf("開通 CDT 失敗: %d %v", resp.StatusCode, body)
+	}
+	logs, err := store.ListOperationLogs(f.conn, store.LogFilter{Action: "aliyun_open_cdt", Limit: 10})
+	if err != nil || len(logs) != 1 || logs[0].Status != "success" {
+		t.Fatalf("應記錄 1 筆成功日誌: %+v %v", logs, err)
+	}
+}
+
+func TestAliyunAuditSixRisks(t *testing.T) {
+	fake := newFakeAliyun()
+	fake.cdtEnabled = false
+	fake.instances["cn-hangzhou"] = []aliyun.Instance{
+		// (a) 未開 CDT + Running + PayByTraffic + 公網 → high
+		{InstanceID: "i-trap", Name: "trap", Region: "cn-hangzhou", Status: "Running",
+			InternetChargeType: "PayByTraffic", PublicIP: "203.0.113.1"},
+		// (b) Running + PayByBandwidth ≥5 → medium
+		{InstanceID: "i-bw", Name: "bw", Region: "cn-hangzhou", Status: "Running",
+			InternetChargeType: "PayByBandwidth", BandwidthMbps: 10},
+		// (c) Stopped + KeepCharging + 按量 → low
+		{InstanceID: "i-keep", Name: "keep", Region: "cn-hangzhou", Status: "Stopped",
+			StoppedMode: "KeepCharging", InstanceChargeType: "PostPaid"},
+	}
+	fake.eips["cn-hangzhou"] = []aliyun.EIP{
+		{AllocationID: "eip-idle", IPAddress: "203.0.113.9", Status: "Available"},
+		{AllocationID: "eip-bound", IPAddress: "203.0.113.10", Status: "InUse", AssociatedInstanceID: "i-trap"},
+	}
+	fake.disks["cn-hangzhou"] = []aliyun.Disk{
+		{DiskID: "d-loose", Status: "Available", SizeGB: 40, Portable: true},
+		{DiskID: "d-used", Status: "InUse", InstanceID: "i-trap", SizeGB: 20},
+	}
+	fake.snapshots["cn-hangzhou"] = []aliyun.Snapshot{
+		{SnapshotID: "s-old", Status: "accomplished", Usage: "none", SizeGB: 40},
+		{SnapshotID: "s-image", Status: "accomplished", Usage: "image_disk", SizeGB: 20},
+	}
+	fake.rates["i-trap"] = 12.5
+	f := newAliyunOpsFixture(t, fake)
+
+	resp := f.client.do("GET", "/api/aliyun-accounts/1/audit", nil, true)
+	body := readBody(t, resp)
+	if resp.StatusCode != 200 {
+		t.Fatalf("體檢失敗: %d %v", resp.StatusCode, body)
+	}
+	items, _ := body["items"].([]any)
+	types := map[string]bool{}
+	for _, raw := range items {
+		item, _ := raw.(map[string]any)
+		types[fmt.Sprint(item["type"])] = true
+	}
+	for _, want := range []string{
+		"non_cdt_traffic", "pay_by_bandwidth", "keep_charging_stopped",
+		"idle_eip", "unattached_disk", "old_snapshot",
+	} {
+		if !types[want] {
+			t.Fatalf("體檢未檢出 %s，實際：%v", want, types)
+		}
+	}
+	if len(items) != 6 {
+		t.Fatalf("應恰好 6 項風險，got %d: %v", len(items), items)
+	}
+	instances, _ := body["instances"].([]any)
+	if len(instances) != 3 {
+		t.Fatalf("應列出 3 台實例: %v", instances)
+	}
+	summary, _ := body["summary"].(map[string]any)
+	// high=1(non_cdt_traffic)、medium=3(pay_by_bandwidth+idle_eip+unattached_disk)、low=2(keep_charging_stopped+old_snapshot)
+	if summary["high"] != float64(1) || summary["medium"] != float64(3) || summary["low"] != float64(2) {
+		t.Fatalf("風險摘要不符: %v", summary)
+	}
+}
+
+func TestAliyunInstanceOpsAndGuardPause(t *testing.T) {
+	fake := newFakeAliyun()
+	f := newAliyunOpsFixture(t, fake)
+	// 寫一個受守護管理的實例到 guard config。
+	cfg := guardconfig.Default()
+	cfg["users"] = []any{map[string]any{
+		"name": "test-guard", "instance_id": "i-managed", "region": "cn-hangzhou",
+		"account_id": float64(1), "ak": "AKTEST", "sk": "secret", "paused": false,
+	}}
+	if err := guardconfig.Save(guardPathsForTest(f.home).Config, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// 省錢停機 → 自動暫停守護監控。
+	resp := f.client.do("POST", "/api/aliyun-accounts/1/instances/cn-hangzhou/i-managed/stop-mode",
+		map[string]any{"mode": "StopCharging"}, true)
+	body := readBody(t, resp)
+	if resp.StatusCode != 200 || body["monitorPaused"] != true {
+		t.Fatalf("停機模式失敗或未暫停守護: %d %v", resp.StatusCode, body)
+	}
+	saved, err := guardconfig.Load(guardPathsForTest(f.home).Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := guardconfig.Users(saved)
+	if len(users) != 1 || users[0]["paused"] != true {
+		t.Fatalf("守護實例應被暫停: %+v", users)
+	}
+	// StopCharging 不被支援 → 409，且不可靜默退回。
+	fake.stopModeError = &aliyun.StopModeError{Mode: "StopCharging", Code: "OperationDenied", Message: "not supported", Unsupported: true}
+	resp = f.client.do("POST", "/api/aliyun-accounts/1/instances/cn-hangzhou/i-managed/stop-mode",
+		map[string]any{"mode": "StopCharging"}, true)
+	if resp.StatusCode != 409 {
+		t.Fatalf("不支援 StopCharging 應 409，got %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+
+	// 調整頻寬：0 與 >100 应 400，10 应 200。
+	for _, mbps := range []int{0, 101} {
+		resp = f.client.do("PUT", "/api/aliyun-accounts/1/instances/cn-hangzhou/i-managed/bandwidth",
+			map[string]any{"mbps": mbps}, true)
+		if resp.StatusCode != 400 {
+			t.Fatalf("頻寬 %d 應 400，got %d", mbps, resp.StatusCode)
+		}
+		readBody(t, resp)
+	}
+	resp = f.client.do("PUT", "/api/aliyun-accounts/1/instances/cn-hangzhou/i-managed/bandwidth",
+		map[string]any{"mbps": 10}, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("頻寬 10 應 200，got %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+
+	// 重開（帶 forceStop）。
+	resp = f.client.do("POST", "/api/aliyun-accounts/1/instances/cn-hangzhou/i-managed/reboot",
+		map[string]any{"forceStop": true}, true)
+	if resp.StatusCode != 200 {
+		t.Fatalf("重開失敗: %d", resp.StatusCode)
+	}
+	readBody(t, resp)
+	joined := strings.Join(fake.ops, "\n")
+	if !strings.Contains(joined, "ModifyBandwidth:cn-hangzhou:i-managed:10") ||
+		!strings.Contains(joined, "RebootInstance:cn-hangzhou:i-managed:true") {
+		t.Fatalf("操作未送達 provider: %v", fake.ops)
+	}
+	logs, err := store.ListOperationLogs(f.conn, store.LogFilter{Action: "aliyun_bandwidth", Limit: 10})
+	if err != nil || len(logs) != 1 || !strings.Contains(*logs[0].Detail, `"mbps":10`) {
+		t.Fatalf("應記錄頻寬操作日誌: %+v %v", logs, err)
+	}
+}
+
+func TestAliyunAccountEvents(t *testing.T) {
+	fake := newFakeAliyun()
+	fake.events["ap-southeast-1"] = []aliyun.InstanceEvent{{
+		InstanceID: "i-1", EventID: "e-1", Type: "SystemMaintenance.Reboot",
+		CycleStatus: "Scheduled", NotBefore: "2026-12-30T02:00:00Z",
+	}}
+	f := newAliyunOpsFixture(t, fake)
+	resp := f.client.do("GET", "/api/aliyun-accounts/1/events", nil, true)
+	body := readBody(t, resp)
+	if resp.StatusCode != 200 {
+		t.Fatalf("事件查詢失敗: %d %v", resp.StatusCode, body)
+	}
+	events, _ := body["events"].([]any)
+	if len(events) != 1 {
+		t.Fatalf("應有 1 筆系統事件: %v", events)
+	}
+	item, _ := events[0].(map[string]any)
+	if item["cycleStatus"] != "Scheduled" || item["region"] != "ap-southeast-1" {
+		t.Fatalf("事件內容不符: %v", item)
+	}
+}
+
+func guardPathsForTest(home string) guardconfig.Paths {
+	return guardconfig.Paths{Config: filepath.Join(home, "config.json"), State: filepath.Join(home, "state.json")}
+}

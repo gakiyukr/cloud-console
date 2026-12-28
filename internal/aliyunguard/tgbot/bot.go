@@ -290,6 +290,14 @@ func buildInstancesText(paths config.Paths) string {
 			i+1, orDefault(config.GetStr(user, "name"), instanceID), instanceID,
 			status, mode, formatTraffic(cur["traffic_gb"]),
 			config.GetFloat(user, "traffic_limit_gb", 0))
+		if cur != nil {
+			if enabled, ok := cur["cdt_enabled"].(bool); ok && !enabled {
+				b.WriteString("\n⚠️ 未开通 CDT：公网流量按高价计费且无免费额度")
+			}
+			if rate, exists := cur["traffic_out_mbps"]; exists && rate != nil {
+				fmt.Fprintf(&b, "\n实时出向: %.1f Mbps", toFloatOr(rate))
+			}
+		}
 	}
 	return b.String()
 }

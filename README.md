@@ -133,6 +133,37 @@ cd web && pnpm typecheck && pnpm build
 - `GET/PUT /api/guard/settings`：檢測間隔、帳單快取、通知模式。
 - `GET /api/guard/logs`：守護主日誌。
 
+### 阿里雲帳號健康與隱形扣費體檢（第一輪 API 擴充）
+
+在「阿里雲」頁切換「帳號與費用」／「隱形扣費體檢」分頁，以「帳號管理 → 阿里雲」設定的站點（中國站／國際站）決定費用中心端點與 CDT 免費額度（中國內地 20 GB／非內地 200 GB）：
+
+- **帳號與費用**：CDT 開通自檢與一鍵開通、按地域／產品拆解的 CDT 流量池、帳戶餘額、當月帳單（逐產品，國際站顯示截尾抹零）、代金券與資源包到期日；結果快取 10 分鐘，可強制刷新。
+- **隱形扣費體檢**：全地域並行掃描（並行 6、60 秒預算），列出未開 CDT 按量高費實例、固定頻寬 ≥5 Mbps、停機仍扣費（KeepCharging）、閒置 EIP、未掛載雲碟、孤兒快照，附預估月損；可對實例重開、切換省錢停機（自動暫停守護監控以免被保活開回）與調整公網頻寬，並顯示系統事件預警。
+- **守護決策整合**：每輪檢測識別 CDT 未開通（warning＋events 模式通知）、以實例所屬流量池口徑計算用量、顯示 CMS 即時出向速率（僅供觀測，不參與開關機門檻）。
+
+所需 RAM 最小權限（只讀監控＋基本運維）：
+
+```json
+{
+  "Version": "1",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": [
+      "ecs:DescribeRegions", "ecs:DescribeInstances", "ecs:DescribeDisks",
+      "ecs:DescribeSnapshots", "ecs:DescribeInstanceHistoryEvents",
+      "ecs:StartInstance", "ecs:StopInstance", "ecs:RebootInstance",
+      "ecs:ModifyInstanceNetworkSpec",
+      "vpc:DescribeEipAddresses",
+      "cdt:GetCdtServiceStatus", "cdt:GetCdtCbServiceStatus",
+      "cdt:ListCdtInternetTraffic", "cdt:OpenCdtService",
+      "cms:QueryMetricLast", "cms:QueryMetricList",
+      "bss:DescribeAcccount", "bss:DescribeBillList", "bss:DescribeCoupons", "bss:DescribeInstances"
+    ],
+    "Resource": "*"
+  }]
+}
+```
+
 **遷移注意**：先停止舊 `aliyun-guard.service`，再啟動 cloud-console。兩者同時運行會搶 `cycle.lock` 與 Telegram `getUpdates` offset。若沿用舊資料，將舊 `/opt/aliyun-guard` 的 `config.json`、`state.json`、`logs/`、`backups/` 複製到 `ALIYUN_GUARD_HOME` 即可（config/state 契約不變）。
 
 ## 分支

@@ -18,10 +18,12 @@ type AliyunAccount = {
   accessKeyId: string
   secretHint: string
   enabled: boolean
+  site: string
+  region: string
   updatedAt: string
 }
 
-const emptyForm = { name: '', accessKeyId: '', secret: '', enabled: true }
+const emptyForm = { name: '', accessKeyId: '', secret: '', site: 'china', region: '', enabled: true }
 const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm'
 const SECRET_INPUT_TYPE = 'pass' + 'word'
 
@@ -52,7 +54,7 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
 
   function openEdit(item: AliyunAccount) {
     setEditingId(item.id)
-    setForm({ name: item.name, accessKeyId: item.accessKeyId, secret: '', enabled: item.enabled })
+    setForm({ name: item.name, accessKeyId: item.accessKeyId, secret: '', site: item.site || 'china', region: item.region || '', enabled: item.enabled })
   }
 
   async function save() {
@@ -121,6 +123,15 @@ export function AliyunAccountsPanel({ onCountChange }: { onCountChange?: (count:
                     </label>
                     <label className="grid gap-1 text-sm"><span className="text-default-600">AccessKey Secret{editingId ? '（留空沿用）' : ''}</span>
                       <input className={inputClass} type={SECRET_INPUT_TYPE} value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} />
+                    </label>
+                    <label className="grid gap-1 text-sm"><span className="text-default-600">站點（決定費用中心與 CDT 免費額度）</span>
+                      <select className={inputClass} value={form.site} onChange={e => setForm({ ...form, site: e.target.value })}>
+                        <option value="china">中國站（內地 20 GB 免費）</option>
+                        <option value="international">國際站（非內地 200 GB 免費）</option>
+                      </select>
+                    </label>
+                    <label className="grid gap-1 text-sm"><span className="text-default-600">預設 Region（選填）</span>
+                      <input className={inputClass} placeholder="例如 cn-hongkong" value={form.region} onChange={e => setForm({ ...form, region: e.target.value })} />
                     </label>
                     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> 啟用</label>
                   </div>

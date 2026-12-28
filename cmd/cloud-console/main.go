@@ -90,6 +90,7 @@ func serve(cfg appconfig.Config) {
 	}
 	guardRotate := guardlogging.New(filepath.Join(guardHome, "logs", "guard.log"), 14)
 	guardcore.Logger = guardlogging.NewLeveled(os.Stdout, guardRotate)
+	guardcore.WireAccountAPIs()
 	guardaliyun.LogWarning = guardcore.Logger.Warningf
 
 	migrateAliyunAccounts(conn, key, guardPaths)
@@ -176,6 +177,13 @@ func serve(cfg appconfig.Config) {
 		},
 		AWSCredentialFactory: func(account store.AWSAccount) (httpapi.AWSCredentials, error) {
 			return awsCredentialFor(conn, key, account)
+		},
+		AliyunFactory: func(account store.AliyunAccount) (httpapi.AliyunClient, error) {
+			plain, err := appcrypto.Decrypt(key, account.SecretCiphertext, account.SecretIV, appcrypto.AliyunAAD)
+			if err != nil {
+				return nil, err
+			}
+			return guardaliyun.NewAccount(account.AccessKeyID, string(plain), account.Site), nil
 		},
 		OCIFactory: func(account store.OCIAccount) (httpapi.OCIClient, error) {
 			plain, err := appcrypto.Decrypt(key, account.KeyCiphertext, account.KeyIV, appcrypto.OCIAAD)

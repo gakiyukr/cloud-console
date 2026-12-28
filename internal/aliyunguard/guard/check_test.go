@@ -3,8 +3,12 @@ package guard
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	aliyun "github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
+	"github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
 )
 
 // stubAll 以 stub 替換全部阿里雲呼叫鉤子，回傳還原函式。
@@ -118,5 +122,51 @@ func TestCheckOnePollWaitMessage(t *testing.T) {
 		map[string]cachedTraffic{}, nil, nil, false)
 	if res.Level != "warning" || res.Message != "已提交保活启动请求，等待 0 秒后状态为 Starting" {
 		t.Fatalf("等待措辭不符，got %+v", res)
+	}
+}
+
+// 第一輪阿里雲 API 整合：CDT 未開通警示、流量池口徑、CMS 速率觀測。
+func TestCheckOneCDTStatusAndPool(t *testing.T) {
+	restore := stubAll("Running", nil)
+	defer restore()
+	oldBreakdown, oldRates := aliyunTrafficBreakdownFn, aliyunInstanceRatesFn
+	defer func() { aliyunTrafficBreakdownFn, aliyunInstanceRatesFn = oldBreakdown, oldRates }()
+
+	aliyunListTraffic = func(ak, sk string) (float64, error) { return 150, nil }
+	aliyunCDTStatusFn = func(ak, sk string) aliyun.CDTServiceStatus {
+		return aliyun.CDTServiceStatus{Enabled: false, Known: true}
+	}
+	aliyunTrafficBreakdownFn = func(ak, sk string) ([]aliyun.CDTRegionTraffic, error) {
+		return []aliyun.CDTRegionTraffic{
+			{Region: "cn-hangzhou", Bytes: 5 << 30},
+			{Region: "ap-southeast-1", Bytes: 100 << 30},
+		}, nil
+	}
+	aliyunInstanceRatesFn = func(ak, sk, region string, ids []string) (map[string]float64, error) {
+		return map[string]float64{"i-1": 12.5}, nil
+	}
+	user := baseUser()
+	user["region"] = "cn-hangzhou"
+	cfg := map[string]any{"traffic_limit_gb": 200}
+	res := CheckOneWithContext(user, cfg, false, time.Time{}, "",
+		map[string]cachedTraffic{}, nil, nil, false,
+		map[string]cdtStatusCacheEntry{}, map[string]breakdownCacheEntry{},
+		map[string]float64{statusCacheKey(config.GetStr(user, "ak"), config.GetStr(user, "sk"), "cn-hangzhou", "i-1"): 12.5})
+	if res.CDTEnabled == nil || *res.CDTEnabled || !res.CDTKnown {
+		t.Fatalf("CDT 狀態未帶出: %+v", res)
+	}
+	// 中國內地池用量 5 GB（不是帳號總量 150 GB）；配額 20 GB。
+	if res.TrafficGB == nil || *res.TrafficGB != 5 || res.FreeQuotaGB == nil || *res.FreeQuotaGB != 20 || res.Pool != "mainland" {
+		t.Fatalf("流量池口徑不符: traffic=%v quota=%v pool=%s", res.TrafficGB, res.FreeQuotaGB, res.Pool)
+	}
+	if res.TrafficOutMbps == nil || *res.TrafficOutMbps != 12.5 {
+		t.Fatalf("CMS 即時速率未帶出: %+v", res.TrafficOutMbps)
+	}
+	if res.Level != "warning" || !strings.Contains(res.Message, "未開通 CDT") {
+		t.Fatalf("未開通 CDT 應為 warning，且通知文案需說明: %+v", res)
+	}
+	// events 模式對 warning 應觸發通知。
+	if !ShouldNotify(map[string]any{"notification_mode": "events"}, []*CheckResult{res}, nil) {
+		t.Fatal("CDT 未開通 warning 應在 events 模式通知")
 	}
 }
