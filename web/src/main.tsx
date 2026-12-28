@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ToastProvider } from './components/toast-provider'
@@ -54,7 +54,13 @@ function NotFound() {
 
 function LegacyRedirect({ to }: { to: string }) {
   const location = useLocation()
-  return <Navigate to={{ pathname: to, search: location.search }} replace />
+  const target = useMemo(() => {
+    // 舊版 hash 路由（如 /#/ec2/new）轉為新版路徑，保留 query。
+    const hash = location.hash.startsWith('#/') ? location.hash.slice(1) : ''
+    const base = hash ? hash.split(/[?#]/)[0] : to
+    return { pathname: base, search: location.search }
+  }, [location.hash, location.search, to])
+  return <Navigate to={target} replace />
 }
 
 createRoot(document.getElementById('root')!).render(

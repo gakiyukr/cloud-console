@@ -61,8 +61,21 @@ func RunDaemonContext(ctx context.Context, paths config.Paths) error {
 		}
 		st, err := state.Load(paths.State)
 		if err != nil {
-			Logger.Warningf("state.json 载入失败，視為空狀態: %v", err)
-			st = map[string]any{}
+			// state.json 損毀或短暫讀取失敗時不可視為空狀態回存，
+			// 否則會遺失排程指紋而誤觸發全量遷移／重複檢測。
+			Logger.Errorf("state.json 载入失败，跳過本輪以避免覆寫狀態: %v", err)
+			wait := SchedulerWait(cfg, map[string]any{})
+			if wait <= 0 {
+				wait = 10 * time.Second
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			continue
 		}
 
 		now := time.Now()

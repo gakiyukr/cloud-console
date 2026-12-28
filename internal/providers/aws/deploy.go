@@ -155,7 +155,9 @@ func (p *Provider) DeployEC2(ctx context.Context, region, vpcID, osValue string,
 	report("waiting_for_running", "等待執行個體 running…")
 	var instance ec2types.Instance
 	for attempt := 0; attempt < 40; attempt++ {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		current, err := describeEC2Instance(ctx, client, instanceID)
 		if err != nil {
 			continue
@@ -193,7 +195,9 @@ func (p *Provider) DeployEC2(ctx context.Context, region, vpcID, osValue string,
 				break
 			}
 		}
-		time.Sleep(5 * time.Second)
+		if err := pauseContext(ctx, 5*time.Second); err != nil {
+			return nil, err
+		}
 	}
 	if !result.Ready {
 		result.Warnings = append(result.Warnings, "狀態檢查尚未通過；執行個體可能仍在初始化。")
@@ -227,7 +231,7 @@ func waitForCloudInit(ctx context.Context, client *ec2.Client, instanceID string
 				return true
 			}
 		}
-		time.Sleep(5 * time.Second)
+		_ = pauseContext(ctx, 5*time.Second)
 	}
 	return false
 }
@@ -364,12 +368,17 @@ func ensureDeploySecurityGroup(ctx context.Context, client *ec2.Client, vpcID st
 		{IpProtocol: aws.String("-1"), IpRanges: []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}}},
 		{IpProtocol: aws.String("-1"), Ipv6Ranges: []ec2types.Ipv6Range{{CidrIpv6: aws.String("::/0")}}},
 	}
+	var authErrs []string
 	for _, permission := range permissions {
 		if _, err := client.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
 			GroupId: aws.String(groupID), IpPermissions: []ec2types.IpPermission{permission},
 		}); err != nil && !strings.Contains(err.Error(), "InvalidPermission.Duplicate") {
-			// 權限不足時仍可繼續；部署結果會反映實際連通性
+			authErrs = append(authErrs, err.Error())
 		}
+	}
+	if len(authErrs) > 0 {
+		// 不再靜默吞掉：授權失敗會導致建出的實例 SSH 不通，须明確回報。
+		return "", fmt.Errorf("安全群組 %s 放行規則授權失敗（實際 SSH 連通性無法保證）: %s", groupID, strings.Join(authErrs, "; "))
 	}
 	return groupID, nil
 }

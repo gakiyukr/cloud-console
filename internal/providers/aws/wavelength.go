@@ -192,7 +192,9 @@ func ensureCarrierGateway(ctx context.Context, client *ec2.Client, vpcID string)
 		if err == nil && len(probe.CarrierGateways) > 0 && string(probe.CarrierGateways[0].State) == "available" {
 			break
 		}
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return "", err
+		}
 	}
 	return gatewayID, nil
 }
@@ -287,7 +289,9 @@ func (p *Provider) DeployWavelength(ctx context.Context, region, zone, vpcID, su
 	report("waiting_for_running", "等待執行個體 running…")
 	var instance ec2types.Instance
 	for attempt := 0; attempt < 40; attempt++ {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		current, err := describeEC2Instance(ctx, client, instanceID)
 		if err != nil {
 			continue
@@ -442,7 +446,9 @@ func (p *Provider) DeployWavelengthForwarder(ctx context.Context, region, zone, 
 	}
 	report("waiting_for_forwarder_running", "等待 forwarder running…")
 	for attempt := 0; attempt < 40; attempt++ {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		instance, err := describeEC2Instance(ctx, client, forwarderID)
 		if err != nil {
 			continue

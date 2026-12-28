@@ -22,6 +22,12 @@ func ConfigUnlock() { configMu.Unlock() }
 
 // RunCyclePublic 以磁碟上的 config/state 執行一輪檢測（供網路面板背景任務）。
 func RunCyclePublic(paths config.Paths, dryRun, noNotify bool) {
+	release, ok := AcquireCycleLockPublic(paths)
+	if !ok {
+		Logger.Warningf("RunCyclePublic: 另一輪检测或账單刷新正在進行，略過本次")
+		return
+	}
+	defer release()
 	cfg, err := config.Load(paths.Config)
 	if err != nil {
 		Logger.Errorf("RunCyclePublic: 配置读取失败: %v", err)
@@ -29,14 +35,21 @@ func RunCyclePublic(paths config.Paths, dryRun, noNotify bool) {
 	}
 	st, err := state.Load(paths.State)
 	if err != nil {
-		st = map[string]any{}
+		Logger.Errorf("RunCyclePublic: 狀態讀取失敗: %v", err)
+		return
 	}
 	RunCycle(paths, cfg, st, dryRun, noNotify)
 }
 
 // RefreshBillingCachePublic 強制刷新全部實例的帳單快取並更新 state，
 // 對應 refresh_billing_cache()；回傳結果 dict（ok/at/refreshed/failed/items）。
+// 以 cycle.lock 與 RunCycle 互斥，避免無鎖 RMW 覆寫 state.json。
 func RefreshBillingCachePublic(paths config.Paths) map[string]any {
+	release, ok := AcquireCycleLockPublic(paths)
+	if !ok {
+		return map[string]any{"ok": false, "error": "另一輪檢測正在進行，請稍後重試"}
+	}
+	defer release()
 	cfg, err := config.Load(paths.Config)
 	if err != nil {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("配置读取失败: %v", err)}

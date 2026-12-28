@@ -25,17 +25,30 @@ func (p *Provider) ListBootVolumes(ctx context.Context, region, compartment stri
 	if err != nil {
 		return nil, err
 	}
-	response, err := client.ListBootVolumes(ctx, core.ListBootVolumesRequest{CompartmentId: common.String(compartment)})
+	volumes, err := listAll(ctx, func(page *string) ([]core.BootVolume, *string, error) {
+		resp, err := client.ListBootVolumes(ctx, core.ListBootVolumesRequest{CompartmentId: common.String(compartment), Page: page})
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	attached := map[string]string{}
 	compute, err := p.computeClient(region)
 	if err == nil {
-		if attachments, err := compute.ListBootVolumeAttachments(ctx, core.ListBootVolumeAttachmentsRequest{
-			CompartmentId: common.String(compartment),
-		}); err == nil {
-			for _, item := range attachments.Items {
+		attachments, err := listAll(ctx, func(page *string) ([]core.BootVolumeAttachment, *string, error) {
+			resp, err := compute.ListBootVolumeAttachments(ctx, core.ListBootVolumeAttachmentsRequest{
+				CompartmentId: common.String(compartment), Page: page,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			return resp.Items, resp.OpcNextPage, nil
+		})
+		if err == nil {
+			for _, item := range attachments {
 				if strValue(item.BootVolumeId) != "" && strValue(item.InstanceId) != "" {
 					attached[strValue(item.BootVolumeId)] = strValue(item.InstanceId)
 				}
@@ -43,7 +56,7 @@ func (p *Provider) ListBootVolumes(ctx context.Context, region, compartment stri
 		}
 	}
 	out := []BootVolumeItem{}
-	for _, volume := range response.Items {
+	for _, volume := range volumes {
 		id := strValue(volume.Id)
 		if id == "" {
 			continue
@@ -95,10 +108,17 @@ func (p *Provider) DeleteBootVolume(ctx context.Context, region, compartment, id
 	}
 	compute, err := p.computeClient(region)
 	if err == nil {
-		if attachments, err := compute.ListBootVolumeAttachments(ctx, core.ListBootVolumeAttachmentsRequest{
-			CompartmentId: common.String(compartment), BootVolumeId: common.String(id),
-		}); err == nil {
-			for _, item := range attachments.Items {
+		attachments, err := listAll(ctx, func(page *string) ([]core.BootVolumeAttachment, *string, error) {
+			resp, err := compute.ListBootVolumeAttachments(ctx, core.ListBootVolumeAttachmentsRequest{
+				CompartmentId: common.String(compartment), BootVolumeId: common.String(id), Page: page,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			return resp.Items, resp.OpcNextPage, nil
+		})
+		if err == nil {
+			for _, item := range attachments {
 				if item.LifecycleState == core.BootVolumeAttachmentLifecycleStateAttached {
 					return fmt.Errorf("引導卷仍掛載於執行個體，請先終止或卸載後再刪除")
 				}

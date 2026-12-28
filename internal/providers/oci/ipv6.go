@@ -240,7 +240,9 @@ func (p *Provider) RotateInstanceIPv6(ctx context.Context, region, compartment, 
 	var createErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			time.Sleep(1200 * time.Millisecond)
+			if err := pauseContext(ctx, 1200*time.Millisecond); err != nil {
+				return nil, err
+			}
 		}
 		created, createErr = client.CreateIpv6(ctx, core.CreateIpv6Request{CreateIpv6Details: details})
 		if createErr == nil && strValue(created.IpAddress) != "" {
@@ -309,7 +311,9 @@ func (p *Provider) DisableInstanceIPv6(ctx context.Context, region, compartment,
 			return &IPv6DisableResult{Removed: removed, Addresses: addresses},
 				fmt.Errorf("IPv6 關閉未完全生效：仍有 %d 個位址尚未移除，請稍後重試", len(left.Items))
 		}
-		time.Sleep(1200 * time.Millisecond)
+		if err := pauseContext(ctx, 1200*time.Millisecond); err != nil {
+			return nil, err
+		}
 	}
 	return &IPv6DisableResult{Removed: removed, Addresses: addresses}, nil
 }
@@ -318,6 +322,12 @@ func (p *Provider) primaryVNIC(ctx context.Context, region, compartment, instanc
 	vnics, err := p.ListInstanceVNICs(ctx, region, compartment, instanceID)
 	if err != nil {
 		return VNICOption{}, err
+	}
+	// 優先以 core.Vnic.IsPrimary 判定，避免多 VNIC 時誤動次要網卡。
+	for _, vnic := range vnics {
+		if vnic.IsPrimary && vnic.VNICID != "" {
+			return vnic, nil
+		}
 	}
 	for _, vnic := range vnics {
 		if vnic.VNICID != "" {
@@ -333,7 +343,9 @@ func (p *Provider) pollVCNIPv6(ctx context.Context, client core.VirtualNetworkCl
 		if err == nil && vcn.LifecycleState == core.VcnLifecycleStateAvailable && len(vcn.Ipv6CidrBlocks) > 0 {
 			return vcn, nil
 		}
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return core.GetVcnResponse{}, err
+		}
 	}
 	return core.GetVcnResponse{}, fmt.Errorf("VCN IPv6 指派逾時（等待 AVAILABLE 超時）")
 }

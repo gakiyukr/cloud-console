@@ -56,7 +56,9 @@ func (p *Provider) RotateEphemeralPublicIP(ctx context.Context, region, compartm
 			return nil, err
 		}
 		// 刪除後的傳播期內立刻建立容易撞 409/404；與重試迴圈同樣先 settle。
-		time.Sleep(1200 * time.Millisecond)
+		if err := pauseContext(ctx, 1200*time.Millisecond); err != nil {
+			return nil, err
+		}
 		result := &RotateIPResult{PreviousIP: previousIP, Deleted: true}
 		return p.createEphemeralIP(ctx, client, compartment, privateIPID, cidrs, result)
 	}
@@ -83,7 +85,9 @@ func (p *Provider) createEphemeralIP(ctx context.Context, client core.VirtualNet
 		var lastErr error
 		for try := 0; try < 3; try++ {
 			if try > 0 {
-				time.Sleep(1200 * time.Millisecond)
+				if err := pauseContext(ctx, 1200*time.Millisecond); err != nil {
+					return core.PublicIp{}, err
+				}
 			}
 			created, err := client.CreatePublicIp(ctx, core.CreatePublicIpRequest{
 				CreatePublicIpDetails: core.CreatePublicIpDetails{
@@ -130,7 +134,9 @@ func (p *Provider) createEphemeralIP(ctx context.Context, client core.VirtualNet
 			return nil, err
 		}
 		// 等待 OCI 釋放位址後再建立，避免 getByPrivateIpId 仍讀到舊資源。
-		time.Sleep(1200 * time.Millisecond)
+		if err := pauseContext(ctx, 1200*time.Millisecond); err != nil {
+			return nil, err
+		}
 	}
 	if deletedOld && lastIP == "" {
 		return nil, fmt.Errorf("未能建立新的公網 IP；注意：舊 IP 已刪除，實例目前沒有公網 IP")

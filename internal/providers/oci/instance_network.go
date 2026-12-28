@@ -24,8 +24,14 @@ func (p *Provider) ListInstanceNetworks(ctx context.Context, region, compartment
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := compute.ListVnicAttachments(ctx, core.ListVnicAttachmentsRequest{
-		CompartmentId: common.String(compartment),
+	attachments, err := listAll(ctx, func(page *string) ([]core.VnicAttachment, *string, error) {
+		resp, err := compute.ListVnicAttachments(ctx, core.ListVnicAttachmentsRequest{
+			CompartmentId: common.String(compartment), Page: page,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
 	})
 	if err != nil {
 		return nil, err
@@ -35,7 +41,7 @@ func (p *Provider) ListInstanceNetworks(ctx context.Context, region, compartment
 		vnicID     string
 	}
 	targets := []target{}
-	for _, attachment := range attachments.Items {
+	for _, attachment := range attachments {
 		if attachment.LifecycleState != core.VnicAttachmentLifecycleStateAttached {
 			continue
 		}

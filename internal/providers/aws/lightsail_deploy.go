@@ -108,7 +108,9 @@ func (p *Provider) DeployLightsail(ctx context.Context, region, blueprintID, bun
 	report("waiting_for_running", "等待執行個體 running…")
 	var instance *lightsailtypes.Instance
 	for attempt := 0; attempt < 40; attempt++ {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		response, err := client.GetInstance(ctx, &lightsail.GetInstanceInput{InstanceName: aws.String(name)})
 		if err != nil {
 			continue
@@ -131,7 +133,9 @@ func (p *Provider) DeployLightsail(ctx context.Context, region, blueprintID, bun
 	report("instance_running", "執行個體已啟動，配置靜態 IP…")
 	staticName := name + "-static-ip"
 	if _, err := client.AllocateStaticIp(ctx, &lightsail.AllocateStaticIpInput{StaticIpName: aws.String(staticName)}); err == nil {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		if _, err := client.AttachStaticIp(ctx, &lightsail.AttachStaticIpInput{
 			StaticIpName: aws.String(staticName), InstanceName: aws.String(name),
 		}); err == nil {

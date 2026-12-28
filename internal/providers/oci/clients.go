@@ -4,6 +4,8 @@ package oci
 import (
 	"net/http"
 	"net/url"
+	"sync"
+	"time"
 
 	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/computeinstanceagent"
@@ -16,6 +18,12 @@ import (
 	"github.com/oracle/oci-go-sdk/v65/usageapi"
 )
 
+// proxyTransportCache 依代理 URL 字串共用 Transport，避免每次 New() 建立新連線池。
+var (
+	proxyTransportMu    sync.Mutex
+	proxyTransportCache = map[string]*http.Transport{}
+)
+
 func newProxyHTTPClient(rawURL string) (*http.Client, error) {
 	if rawURL == "" {
 		return nil, nil
@@ -24,7 +32,23 @@ func newProxyHTTPClient(rawURL string) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(parsed)}}, nil
+	key := parsed.String()
+	proxyTransportMu.Lock()
+	transport, ok := proxyTransportCache[key]
+	if !ok {
+		transport = &http.Transport{
+			Proxy:                 http.ProxyURL(parsed),
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   10,
+			ForceAttemptHTTP2:     true,
+		}
+		proxyTransportCache[key] = transport
+	}
+	proxyTransportMu.Unlock()
+	return &http.Client{Transport: transport}, nil
 }
 
 func (p *Provider) applyHTTPClient(client *common.BaseClient) {

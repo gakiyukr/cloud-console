@@ -117,6 +117,21 @@ func (a *Account) callSensitive(s service, action string, params map[string]stri
 	return newAccountClient(a.AK, a.SK, s.domain, s.version).callSensitive(action, params)
 }
 
+// CredentialsValid 以一次只讀 RPC 驗證 AK/SK 是否有效（簽名錯誤視為無效）。
+// 供 migrate 判別 DB 中的 SK 是否已輪換，避免將舊 SK 回寫 guard config。
+func (a *Account) CredentialsValid() bool {
+	if a.AK == "" || a.SK == "" {
+		return false
+	}
+	_, err := a.call(a.ecsCentral(), "DescribeRegions", nil)
+	if err == nil {
+		return true
+	}
+	return !strings.Contains(err.Error(), "SignatureDoesNotMatch") &&
+		!strings.Contains(err.Error(), "InvalidAccessKeyId") &&
+		!strings.Contains(err.Error(), "Forbidden.RAM")
+}
+
 // paged 以 PageNumber/PageSize 翻頁，累加 listPath 指向的陣列；
 // 不足一頁或達 TotalCount 即停止，最多 20 頁以防無限迴圈。
 func (a *Account) paged(s service, action string, params map[string]string, listPath ...string) ([]map[string]any, error) {

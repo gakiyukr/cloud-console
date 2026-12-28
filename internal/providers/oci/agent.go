@@ -89,7 +89,9 @@ func (p *Provider) runAgentCommand(ctx context.Context, region, compartment, ins
 		if err != nil {
 			// Agent 尚未向中心回報時前幾次可能 404。
 			if attempt <= 3 {
-				time.Sleep(3 * time.Second)
+				if err := pauseContext(ctx, 3*time.Second); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, err
@@ -123,7 +125,9 @@ func (p *Provider) runAgentCommand(ctx context.Context, region, compartment, ins
 		case computeinstanceagent.InstanceAgentCommandExecutionLifecycleStateCanceled:
 			return nil, fmt.Errorf("Cloud Agent 指令已被取消")
 		}
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 	}
 	return nil, fmt.Errorf("等待 Cloud Agent 執行結果逾時，請至 OCI 主控台或稍後於主機端確認狀態")
 }

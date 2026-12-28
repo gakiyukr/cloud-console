@@ -76,9 +76,7 @@ func New(ctx context.Context, creds Credentials) (*Provider, error) {
 		if err != nil {
 			return nil, fmt.Errorf("代理 URL 無效: %w", err)
 		}
-		options = append(options, awsconfig.WithHTTPClient(&http.Client{
-			Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
-		}))
+		options = append(options, awsconfig.WithHTTPClient(proxyHTTPClient(proxyURL)))
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {

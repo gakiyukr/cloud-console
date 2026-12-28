@@ -4,10 +4,14 @@ package guard
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
@@ -494,23 +498,59 @@ func toInt(v any) int {
 	return int(f)
 }
 
+// cycleLockStaleAfter 是鎖檔被視為陳舊的年齡；大幅放寬以容納慢速雲端 API 的長輪次。
+const cycleLockStaleAfter = 4 * time.Hour
+
 // acquireCycleLock / releaseCycleLock 以鎖檔防止多輪檢測並行，對應 cycle_lock()。
-// 鎖檔殘留超過 1 小時視為陳舊直接移除。
+// 陳舊判定同時檢查 mtime 與鎖檔內 pid：pid 仍存活時不偷鎖；
+// 釋放時先核對內容為自己寫入的 token，避免誤刪其他行程的鎖。
 func acquireCycleLock(paths config.Paths) (func(), bool) {
 	lockPath := filepath.Join(filepath.Dir(paths.Config), "cycle.lock")
 	if info, err := os.Stat(lockPath); err == nil {
-		if time.Since(info.ModTime()) < time.Hour {
+		stale := time.Since(info.ModTime()) >= cycleLockStaleAfter
+		pid, pidErr := readLockPID(lockPath)
+		if !stale || (pidErr == nil && pidAlive(pid)) {
 			return nil, false
 		}
 		_ = os.Remove(lockPath)
 	}
+	token := fmt.Sprintf("pid=%d\nnonce=%d\n", os.Getpid(), time.Now().UnixNano())
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, false
 	}
-	_, _ = f.WriteString(fmt.Sprintf("pid=%d\n", os.Getpid()))
+	_, _ = f.WriteString(token)
 	_ = f.Close()
-	return func() { _ = os.Remove(lockPath) }, true
+	return func() {
+		// 只移除仍由自己持有的鎖。
+		raw, err := os.ReadFile(lockPath)
+		if err == nil && string(raw) == token {
+			_ = os.Remove(lockPath)
+		}
+	}, true
+}
+
+func readLockPID(path string) (int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "pid=") {
+			return strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "pid=")))
+		}
+	}
+	return 0, fmt.Errorf("鎖檔缺少 pid")
+}
+
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	return true
 }
 
 // WireAccountAPIs 接上 aliyun.Account 的 CDT 狀態／流量明細／CMS 速率 API；

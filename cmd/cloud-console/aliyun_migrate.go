@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gakiyukr/cloud-console/internal/aliyunguard/aliyun"
 	guardconfig "github.com/gakiyukr/cloud-console/internal/aliyunguard/config"
 	guardcore "github.com/gakiyukr/cloud-console/internal/aliyunguard/guard"
 	appcrypto "github.com/gakiyukr/cloud-console/internal/crypto"
@@ -48,6 +49,20 @@ func migrateAliyunAccounts(conn *sql.DB, key []byte, paths guardconfig.Paths) {
 			continue
 		}
 		account, exists := byAK[ak]
+		if exists {
+			// 同 AK 代表同一組憑證：若 DB 中 SK 已輪換但 guard config 仍為舊 SK，
+			// 直接回寫 user 的 sk 會造成 SignatureDoesNotMatch。以 DB 的 SK 做一次
+			// 簽名驗證，失敗則跳過該實例的 account_id 綁定，保留舊設定不覆寫。
+			plainSK, err := appcrypto.Decrypt(key, account.SecretCiphertext, account.SecretIV, appcrypto.AliyunAAD)
+			if err != nil || string(plainSK) != sk {
+				if !aliyun.NewAccount(ak, string(plainSK), "").CredentialsValid() {
+					fmt.Printf("阿里雲帳號遷移：AK %s 的 SK 與 guard 設定不一致且 DB 憑證已失效，略過以避免回寫舊 SK\n", lastN(ak, 4))
+					continue
+				}
+				// DB 的 SK 有效：將 guard 設定同步為新 SK，避免後續輪次簽名失敗。
+				user["sk"] = string(plainSK)
+			}
+		}
 		if !exists {
 			region := guardconfig.GetStr(user, "region")
 			if region == "" {

@@ -65,11 +65,18 @@ func (p *Provider) ListCreateOptions(ctx context.Context, region, compartment st
 	if firstAD != "" {
 		shapesRequest.AvailabilityDomain = common.String(firstAD)
 	}
-	shapes, err := compute.ListShapes(ctx, shapesRequest)
+	shapes, err := listAll(ctx, func(page *string) ([]core.Shape, *string, error) {
+		shapesRequest.Page = page
+		resp, err := compute.ListShapes(ctx, shapesRequest)
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, shape := range shapes.Items {
+	for _, shape := range shapes {
 		name := strValue(shape.Shape)
 		if name == "" {
 			continue
@@ -83,12 +90,18 @@ func (p *Provider) ListCreateOptions(ctx context.Context, region, compartment st
 	if err != nil {
 		return nil, err
 	}
-	vcns, err := vcnClient.ListVcns(ctx, core.ListVcnsRequest{CompartmentId: common.String(compartment)})
+	vcns, err := listAll(ctx, func(page *string) ([]core.Vcn, *string, error) {
+		resp, err := vcnClient.ListVcns(ctx, core.ListVcnsRequest{CompartmentId: common.String(compartment), Page: page})
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	count := 0
-	for _, vcn := range vcns.Items {
+	for _, vcn := range vcns {
 		if vcn.LifecycleState != core.VcnLifecycleStateAvailable || strValue(vcn.Id) == "" {
 			continue
 		}
@@ -96,8 +109,14 @@ func (p *Provider) ListCreateOptions(ctx context.Context, region, compartment st
 			break
 		}
 		count++
-		subnets, err := vcnClient.ListSubnets(ctx, core.ListSubnetsRequest{
-			CompartmentId: common.String(compartment), VcnId: vcn.Id,
+		subnets, err := listAll(ctx, func(page *string) ([]core.Subnet, *string, error) {
+			resp, err := vcnClient.ListSubnets(ctx, core.ListSubnetsRequest{
+				CompartmentId: common.String(compartment), VcnId: vcn.Id, Page: page,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			return resp.Items, resp.OpcNextPage, nil
 		})
 		if err != nil {
 			return nil, err
@@ -106,7 +125,7 @@ func (p *Provider) ListCreateOptions(ctx context.Context, region, compartment st
 		if network.VcnName == "" {
 			network.VcnName = network.VcnID
 		}
-		for _, subnet := range subnets.Items {
+		for _, subnet := range subnets {
 			if subnet.LifecycleState != core.SubnetLifecycleStateAvailable || strValue(subnet.Id) == "" {
 				continue
 			}
@@ -137,12 +156,19 @@ func (p *Provider) ListCreateImages(ctx context.Context, region, compartment, sh
 	if shape != "" {
 		request.Shape = common.String(shape)
 	}
-	response, err := client.ListImages(ctx, request)
+	images, err := listAll(ctx, func(page *string) ([]core.Image, *string, error) {
+		request.Page = page
+		resp, err := client.ListImages(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	out := []map[string]any{}
-	for _, image := range response.Items {
+	for _, image := range images {
 		if strValue(image.Id) == "" {
 			continue
 		}

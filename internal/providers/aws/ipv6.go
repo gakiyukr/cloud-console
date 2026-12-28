@@ -38,7 +38,9 @@ func (p *Provider) EnableLightsailIPv6(ctx context.Context, region, instanceName
 			outcome.IPv6Address = response.Instance.Ipv6Addresses[0]
 			return outcome, nil
 		}
-		time.Sleep(2 * time.Second)
+		if err := pauseContext(ctx, 2*time.Second); err != nil {
+			return nil, err
+		}
 	}
 	outcome.Warnings = append(outcome.Warnings, "已切換為 dualstack，但 IPv6 位址尚未回報；請稍後重新整理確認。")
 	return outcome, nil
@@ -108,7 +110,9 @@ func (p *Provider) EnableEC2IPv6(ctx context.Context, region, instanceID string)
 		if _, err := client.RebootInstances(ctx, &ec2.RebootInstancesInput{InstanceIds: []string{instanceID}}); err == nil {
 			outcome.Rebooted = true
 			for attempt := 0; attempt < 10; attempt++ {
-				time.Sleep(3 * time.Second)
+				if err := pauseContext(ctx, 3*time.Second); err != nil {
+					return nil, err
+				}
 				updated, err := describeEC2Instance(ctx, client, instanceID)
 				if err != nil {
 					continue
@@ -154,7 +158,9 @@ func ensureVPCIPv6(ctx context.Context, client *ec2.Client, vpcID string) (strin
 		return "", fmt.Errorf("VPC 指派 IPv6 CIDR 失敗: %w", err)
 	}
 	for attempt := 0; attempt < 20; attempt++ {
-		time.Sleep(3 * time.Second)
+		if err := pauseContext(ctx, 3*time.Second); err != nil {
+			return "", err
+		}
 		response, err := client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{VpcIds: []string{vpcID}})
 		if err == nil {
 			if cidr := associated(response); cidr != "" {

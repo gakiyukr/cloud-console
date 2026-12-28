@@ -29,6 +29,7 @@ type VNICOption struct {
 	Hostname    string `json:"hostname"`
 	SubnetID    string `json:"subnetId"`
 	PrivateIPID string `json:"privateIpId"`
+	IsPrimary   bool   `json:"isPrimary"`
 }
 
 func (p *Provider) ListReservedPublicIPs(ctx context.Context, region, compartment string) ([]ReservedIP, error) {
@@ -154,14 +155,20 @@ func (p *Provider) ListInstanceVNICs(ctx context.Context, region, compartment, i
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := compute.ListVnicAttachments(ctx, core.ListVnicAttachmentsRequest{
-		CompartmentId: common.String(compartment), InstanceId: common.String(instanceID),
+	attachments, err := listAll(ctx, func(page *string) ([]core.VnicAttachment, *string, error) {
+		resp, err := compute.ListVnicAttachments(ctx, core.ListVnicAttachmentsRequest{
+			CompartmentId: common.String(compartment), InstanceId: common.String(instanceID), Page: page,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Items, resp.OpcNextPage, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	var out []VNICOption
-	for _, attachment := range attachments.Items {
+	for _, attachment := range attachments {
 		vnicID := strValue(attachment.VnicId)
 		if vnicID == "" || attachment.LifecycleState != core.VnicAttachmentLifecycleStateAttached {
 			continue
@@ -170,12 +177,18 @@ func (p *Provider) ListInstanceVNICs(ctx context.Context, region, compartment, i
 		if err != nil {
 			return nil, err
 		}
-		privateIPs, err := client.ListPrivateIps(ctx, core.ListPrivateIpsRequest{VnicId: common.String(vnicID)})
+		privateIPs, err := listAll(ctx, func(page *string) ([]core.PrivateIp, *string, error) {
+			resp, err := client.ListPrivateIps(ctx, core.ListPrivateIpsRequest{VnicId: common.String(vnicID), Page: page})
+			if err != nil {
+				return nil, nil, err
+			}
+			return resp.Items, resp.OpcNextPage, nil
+		})
 		if err != nil {
 			return nil, err
 		}
 		privateIPID := ""
-		for _, privateIP := range privateIPs.Items {
+		for _, privateIP := range privateIPs {
 			if boolValue(privateIP.IsPrimary) {
 				privateIPID = strValue(privateIP.Id)
 				break
@@ -184,6 +197,7 @@ func (p *Provider) ListInstanceVNICs(ctx context.Context, region, compartment, i
 		out = append(out, VNICOption{
 			VNICID: vnicID, DisplayName: strValue(vnic.DisplayName), PublicIP: strValue(vnic.PublicIp),
 			Hostname: strValue(vnic.HostnameLabel), SubnetID: strValue(vnic.SubnetId), PrivateIPID: privateIPID,
+			IsPrimary: boolValue(vnic.IsPrimary),
 		})
 	}
 	return out, nil
