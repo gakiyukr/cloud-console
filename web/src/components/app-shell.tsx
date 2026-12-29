@@ -70,7 +70,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: "aliyun",
     label: "阿里雲",
     items: [
-      { href: "/aliyun/ecs/guard", label: "ECS 守護", icon: Cloud },
+      { href: "/aliyun/ecs", label: "ECS", icon: Server },
       { href: "/aliyun/ecs/create", label: "ECS 建機", icon: Plus },
       { href: "/aliyun/ecs/resources", label: "ECS 資源", icon: Server },
       { href: "/aliyun/swas", label: "SWAS 輕量", icon: CloudCog },
@@ -95,11 +95,25 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 function isCurrentPath(pathname: string, href: string): boolean {
-  return href === "/" ? pathname === href : pathname.startsWith(href);
+  return href === "/" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** 以最長前綴挑出目前應高亮的側欄項目，避免 /aliyun/ecs 與 /aliyun/ecs/create 同時亮起。 */
+function activeNavHref(pathname: string): string | null {
+  let best: string | null = null;
+  for (const group of NAV_GROUPS) {
+    for (const item of group.items) {
+      if (isCurrentPath(pathname, item.href) && (!best || item.href.length > best.length)) {
+        best = item.href;
+      }
+    }
+  }
+  return best;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const activeHref = activeNavHref(pathname);
   const router = useRouter();
   // 側欄使用者資訊：查詢 /api/session 帶出登入 email 與登入方式
   const [userEmail, setUserEmail] = useState<string | null>(null);
@@ -194,7 +208,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
 
           {NAV_GROUPS.map(group => {
-            const groupActive = group.items.some(item => isCurrentPath(pathname, item.href));
+            const groupActive = group.items.some(item => item.href === activeHref);
             const open = openGroups[group.id] ?? true;
             return (
               <div key={group.id} className="pt-1">
@@ -218,7 +232,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {open ? (
                   <div id={`nav-group-${group.id}`} className="mt-1 space-y-1 border-l border-divider pl-3 ml-3">
                     {group.items.map(({ href, label, icon: Icon }) => {
-                      const active = isCurrentPath(pathname, href);
+                      const active = href === activeHref;
                       return (
                         <Link
                           key={href}

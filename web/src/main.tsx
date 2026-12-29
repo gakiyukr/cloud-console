@@ -10,7 +10,7 @@ import EmergencyPage from './pages/Emergency'
 import Ec2Page from './pages/Ec2'
 import LightsailPage from './pages/Lightsail'
 import InstancesPage from './pages/Instances'
-import AliyunPage from './pages/Aliyun'
+import AliyunEcsPage from './pages/AliyunEcs'
 import { AliyunFeaturePage } from './pages/AliyunFeature'
 import { AliyunAccountHealth } from './components/aliyun-account-health'
 import { AliyunAuditPanel } from './components/aliyun-audit-panel'
@@ -99,7 +99,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/oci/reserved-ips" element={<ReservedIPsPage />} />
           <Route path="/oci/observability" element={<ObservabilityPage />} />
           <Route path="/oci/tenant" element={<TenantPage />} />
-          <Route path="/aliyun/ecs/guard" element={<AliyunPage />} />
+          <Route path="/aliyun/ecs" element={<AliyunEcsPage />} />
+          <Route path="/aliyun/ecs/guard" element={<AliyunEcsPage />} />
           <Route path="/aliyun/guard" element={<LegacyRedirect to="/aliyun/ecs/guard" />} />
           <Route path="/aliyun/health" element={
             <AliyunFeaturePage title="阿里雲帳號與費用" description="餘額、代金券、資源包與帳單概覽">
@@ -152,7 +153,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/reserved-ips" element={<LegacyRedirect to="/oci/reserved-ips" />} />
           <Route path="/observability" element={<LegacyRedirect to="/oci/observability" />} />
           <Route path="/tenant" element={<LegacyRedirect to="/oci/tenant" />} />
-          <Route path="/aliyun" element={<LegacyRedirect to="/aliyun/ecs/guard" />} />
+          <Route path="/aliyun" element={<LegacyRedirect to="/aliyun/ecs" />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/share" element={<SharePage />} />

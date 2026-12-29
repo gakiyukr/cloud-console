@@ -381,6 +381,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/cdt/open", s.mutation(s.handleAliyunOpenCDT))
 	mux.HandleFunc("GET /api/aliyun-accounts/{id}/audit", s.protected(s.handleAliyunAccountAudit))
 	mux.HandleFunc("GET /api/aliyun-accounts/{id}/events", s.protected(s.handleAliyunAccountEvents))
+	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/start", s.mutation(s.handleAliyunInstanceStart))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/reboot", s.mutation(s.handleAliyunInstanceReboot))
 	mux.HandleFunc("POST /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/stop-mode", s.mutation(s.handleAliyunInstanceStopMode))
 	mux.HandleFunc("PUT /api/aliyun-accounts/{id}/instances/{region}/{instanceId}/bandwidth", s.mutation(s.handleAliyunInstanceBandwidth))

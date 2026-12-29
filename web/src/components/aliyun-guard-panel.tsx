@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Cloud, Loader2, Pencil, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react'
+import { Activity, AlertTriangle, CircleCheck, Loader2, Pencil, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react'
 import { Chip } from '@/components/chip'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
@@ -158,7 +158,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 const inputClass = 'w-full rounded-lg border border-default-200 bg-transparent px-3 py-2 text-sm outline-none focus:border-default-400'
 
-export default function AliyunPage() {
+export function AliyunGuardPanel() {
   const confirm = useConfirm()
   const [status, setStatus] = useState<GuardStatus | null>(null)
   const [accounts, setAccounts] = useState<Array<{ id: number; name: string; enabled: boolean }>>([])
@@ -203,24 +203,6 @@ export default function AliyunPage() {
       await load()
     } catch (error) {
       toastDanger(error instanceof Error ? error.message : '檢測失敗')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function power(item: GuardInstance, action: 'start' | 'stop') {
-    if (action === 'stop' && !(await confirm(`確定要關閉「${item.name}」？`))) return
-    setBusy(`power-${item.index}`)
-    try {
-      const response = await apiFetch(`/api/guard/instances/${item.index}/power`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
-      })
-      if (!response.ok) throw new Error(await readError(response))
-      const payload = await readJson<{ message?: string }>(response)
-      toast.success(payload.message || '操作完成')
-      await load()
-    } catch (error) {
-      toastDanger(error instanceof Error ? error.message : '操作失敗')
     } finally {
       setBusy(null)
     }
@@ -356,14 +338,15 @@ export default function AliyunPage() {
   }
 
   const instances = status?.instances ?? []
+  const levelLabel: Record<string, string> = { error: '錯誤', warning: '警告', action: '已動作', paused: '已暫停' }
 
   return (
     <div className="grid gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> ECS 守護與實例</h1>
+          <h2 className="flex items-center gap-2 text-base font-semibold"><Activity size={16} /> CDT 流量守護</h2>
           <p className="mt-1 break-all text-sm text-default-500">
-            阿里雲 ECS 實例的 CDT 流量保活與止損；守護資料位於 <code className="break-all">{status?.guard_home}</code>
+            自動保活、超量止損與每日排程；守護資料位於 <code className="break-all">{status?.guard_home}</code>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -371,7 +354,7 @@ export default function AliyunPage() {
             {busy === 'run' ? <Loader2 className="animate-spin" size={16} /> : <Play size={16} />} 立即檢測
           </Button>
           <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => setForm({ ...emptyForm(), account_id: accounts.find(account => account.enabled) ? String(accounts.find(account => account.enabled)!.id) : "" })}>
-            <Plus size={16} /> 新增實例
+            <Plus size={16} /> 新增守護實例
           </Button>
           <Button size="sm" variant="secondary" isDisabled={busy !== null} onPress={() => setSettings({
             interval: String(status?.interval_seconds ?? 300),
@@ -384,26 +367,66 @@ export default function AliyunPage() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card><Card.Content className="p-4">
-          <p className="text-xs text-default-500">最近檢測</p>
-          <p className="mt-1 text-sm font-medium">{status?.last_cycle_finished_at || '尚未檢測'}</p>
-        </Card.Content></Card>
-        <Card><Card.Content className="p-4">
-          <p className="text-xs text-default-500">檢測結果</p>
-          <p className={`mt-1 text-sm font-medium ${status?.last_cycle_ok === false ? 'text-danger' : 'text-success'}`}>
-            {status?.last_summary || (status?.last_cycle_ok === false ? '有錯誤' : '正常')}
-          </p>
-        </Card.Content></Card>
-        <Card><Card.Content className="p-4">
-          <p className="text-xs text-default-500">實例 / 間隔</p>
-          <p className="mt-1 text-sm font-medium">{instances.length} 個 · {status?.interval_seconds ?? 300} 秒</p>
-        </Card.Content></Card>
-        <Card><Card.Content className="p-4">
-          <p className="text-xs text-default-500">Telegram</p>
-          <p className="mt-1 text-sm font-medium">{status?.telegram_configured ? '已設定' : '未設定'}</p>
-        </Card.Content></Card>
-      </div>
+      <Card>
+        <Card.Content className="grid gap-5 p-5">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {status?.last_cycle_ok === false ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-danger/10 px-3 py-1 text-xs font-medium text-danger"><AlertTriangle size={14} /> 本輪有錯誤</span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-3 py-1 text-xs font-medium text-success"><CircleCheck size={14} /> 本輪正常</span>
+            )}
+            <span className="text-xs text-default-500">
+              最近檢測：{status?.last_cycle_finished_at ? new Date(status.last_cycle_finished_at).toLocaleString('zh-TW') : '尚未檢測'}
+            </span>
+            <span className="text-xs text-default-500">·</span>
+            <span className="text-xs text-default-500">間隔 {status?.interval_seconds ?? 300} 秒</span>
+            <span className="text-xs text-default-500">·</span>
+            <span className="text-xs text-default-500">通知 {status?.notification_mode || 'always'}</span>
+            <span className="text-xs text-default-500">·</span>
+            <span className="text-xs text-default-500">Telegram {status?.telegram_configured ? '已設定' : '未設定'}</span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {instances.map(item => {
+              const pct = item.limit_gb > 0 && typeof item.traffic_gb === 'number'
+                ? Math.min(100, Math.round(item.traffic_gb / item.limit_gb * 100)) : 0
+              const trafficText = typeof item.traffic_gb === 'number'
+                ? `${item.traffic_gb.toFixed(2)} / ${item.limit_gb.toFixed(2)} GB` : `- / ${item.limit_gb.toFixed(2)} GB`
+              const border = item.level === 'error' ? 'border-danger/50' : item.level === 'warning' ? 'border-warning/50' : 'border-default-200'
+              return (
+                <div key={item.instance_id} className={`rounded-xl border p-4 ${border}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{item.name}</p>
+                      <p className="truncate font-mono text-xs text-default-500">{item.instance_id} · {aliyunRegionLabel(item.region)}</p>
+                    </div>
+                    <Chip size="sm" variant={item.level === 'error' ? 'primary' : 'soft'}>
+                      {item.paused ? '已暫停' : (levelLabel[item.level || ''] || '正常')}
+                    </Chip>
+                  </div>
+                  <div className="mt-3">
+                    <div className="mb-1 flex justify-between text-xs text-default-500">
+                      <span>流量</span>
+                      <span className="font-mono">{trafficText} · {pct}%</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-default-200">
+                      <div className={`h-full rounded-full ${pct >= 90 ? 'bg-danger' : pct >= 75 ? 'bg-warning' : 'bg-[var(--accent)]'}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
+                    <span className="rounded-md bg-default-soft px-2 py-1">狀態 {aliyunStatusLabel(item.status) || '未知'}</span>
+                    <span className="rounded-md bg-default-soft px-2 py-1">帳單 {typeof item.bill_amount === 'number' ? `${item.bill_currency || ''} ${item.bill_amount.toFixed(2)}` : '-'}</span>
+                    <span className="rounded-md bg-default-soft px-2 py-1">{item.cdt_known ? (item.cdt_enabled ? 'CDT 已開' : '未開 CDT') : 'CDT 待複核'}</span>
+                    {typeof item.traffic_out_mbps === 'number' ? <span className="rounded-md bg-default-soft px-2 py-1">即時 {item.traffic_out_mbps.toFixed(1)} Mbps</span> : null}
+                  </div>
+                  {item.message ? <p className={`mt-2 text-xs ${levelClass(item.level)}`}>{item.message}</p> : null}
+                </div>
+              )
+            })}
+            {instances.length === 0 ? <p className="text-sm text-default-500">尚未設定守護實例。</p> : null}
+          </div>
+        </Card.Content>
+      </Card>
 
       <Card className="min-w-0">
         <Card.Header className="flex flex-row items-center justify-between p-4">
@@ -413,7 +436,7 @@ export default function AliyunPage() {
           </Button>
         </Card.Header>
         <Card.Content className="overflow-x-auto p-0">
-          <table className="min-w-[1100px] w-full text-left text-sm">
+          <table className="min-w-[1000px] w-full text-left text-sm">
             <thead className="border-b text-xs text-default-500">
               <tr>
                 <th className="p-3">名稱 / ID</th><th className="p-3">地區</th><th className="p-3">狀態</th>
@@ -423,7 +446,7 @@ export default function AliyunPage() {
             </thead>
             <tbody>
               {instances.length === 0 ? (
-                <tr><td colSpan={9} className="p-6 text-center text-default-500">尚未設定阿里雲實例。</td></tr>
+                <tr><td colSpan={9} className="p-6 text-center text-default-500">尚未設定阿里雲守護實例。</td></tr>
               ) : instances.map(item => (
                 <tr key={item.instance_id} className="border-b last:border-0">
                   <td className="p-3">
@@ -457,8 +480,6 @@ export default function AliyunPage() {
                   <td className="max-w-[260px] p-3 text-xs text-default-600">{item.message || '-'}</td>
                   <td className="p-3">
                     <div className="flex flex-wrap justify-end gap-1">
-                      <Button size="sm" variant="secondary" isDisabled={busy !== null || item.paused} onPress={() => power(item, 'start')}>開機</Button>
-                      <Button size="sm" variant="secondary" isDisabled={busy !== null || item.paused} onPress={() => power(item, 'stop')}>關機</Button>
                       <Button size="sm" variant="ghost" aria-label="編輯守護實例" isDisabled={busy !== null} onPress={() => setForm(formFromInstance(item))}><Pencil size={14} /></Button>
                       <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => setSchedule({
                         index: item.index, name: item.name, enabled: item.schedule_enabled,

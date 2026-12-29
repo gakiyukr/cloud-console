@@ -735,6 +735,26 @@ func aliyunInstanceTarget(w http.ResponseWriter, r *http.Request) (int64, string
 	return id, region, instanceID, true
 }
 
+// handleAliyunInstanceStart 啟動 ECS 實例（機器管理頁的開機操作）。
+func (s *Server) handleAliyunInstanceStart(w http.ResponseWriter, r *http.Request) {
+	id, region, instanceID, ok := aliyunInstanceTarget(w, r)
+	if !ok {
+		return
+	}
+	_, client, ok := s.aliyunFor(w, id)
+	if !ok {
+		return
+	}
+	if err := client.StartInstance(region, instanceID); err != nil {
+		s.logAliyunInstance(id, region, instanceID, "aliyun_start", "failure", map[string]any{"error": err.Error()})
+		writeError(w, http.StatusBadGateway, "開機失敗: "+err.Error())
+		return
+	}
+	s.logAliyunInstance(id, region, instanceID, "aliyun_start", "success", nil)
+	s.dropAliyunInstanceCaches(id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "已送出開機請求"})
+}
+
 func (s *Server) handleAliyunInstanceReboot(w http.ResponseWriter, r *http.Request) {
 	id, region, instanceID, ok := aliyunInstanceTarget(w, r)
 	if !ok {

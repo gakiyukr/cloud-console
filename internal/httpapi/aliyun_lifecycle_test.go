@@ -74,6 +74,7 @@ func TestAliyunECSLifecycleEndpoints(t *testing.T) {
 		method, path string
 		payload      map[string]any
 	}{
+		{"POST", inst + "/start", nil},
 		{"POST", inst + "/spec", map[string]any{"bandwidth": 10}},
 		{"POST", inst + "/name", map[string]any{"name": "web-1"}},
 		{"POST", inst + "/delete-protection", map[string]any{"enabled": true}},
