@@ -11,6 +11,14 @@ import Ec2Page from './pages/Ec2'
 import LightsailPage from './pages/Lightsail'
 import InstancesPage from './pages/Instances'
 import AliyunPage from './pages/Aliyun'
+import { AliyunFeaturePage } from './pages/AliyunFeature'
+import { AliyunAccountHealth } from './components/aliyun-account-health'
+import { AliyunAuditPanel } from './components/aliyun-audit-panel'
+import { AliyunEcsCreate } from './components/aliyun-ecs-create'
+import { AliyunEcsResources } from './components/aliyun-ecs-resources'
+import { AliyunSwasPanel } from './components/aliyun-swas-panel'
+import { AliyunNetworkPanel } from './components/aliyun-network-panel'
+import { AliyunOrchestrationPanel } from './components/aliyun-orchestration-panel'
 import SharePage from './pages/Share'
 import ShareViewPage from './pages/ShareView'
 import SecurityGroupsPage from './pages/SecurityGroups'
@@ -92,6 +100,41 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/oci/observability" element={<ObservabilityPage />} />
           <Route path="/oci/tenant" element={<TenantPage />} />
           <Route path="/aliyun/guard" element={<AliyunPage />} />
+          <Route path="/aliyun/health" element={
+            <AliyunFeaturePage title="阿里雲帳號與費用" description="餘額、代金券、資源包與帳單概覽">
+              {id => <AliyunAccountHealth accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/audit" element={
+            <AliyunFeaturePage title="隱形扣費體檢" description="跨地域掃描閒置 EIP／雲碟／快照、停機模式與流量違規風險">
+              {id => <AliyunAuditPanel accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/ecs/create" element={
+            <AliyunFeaturePage title="ECS 建機" description="分段選項、價格試算與 SSE 部署">
+              {id => <AliyunEcsCreate accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/ecs/resources" element={
+            <AliyunFeaturePage title="ECS 資源" description="SSH 金鑰對、自訂映像、雲碟與快照">
+              {id => <AliyunEcsResources accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/swas" element={
+            <AliyunFeaturePage title="SWAS 輕量應用伺服器" description="實例、流量包、電源與防火牆">
+              {id => <AliyunSwasPanel accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/network" element={
+            <AliyunFeaturePage title="阿里雲網路資源" description="EIP 無損更換、共享頻寬包、安全群組與 VPC／vSwitch">
+              {id => <AliyunNetworkPanel accountId={id} />}
+            </AliyunFeaturePage>
+          } />
+          <Route path="/aliyun/orchestration" element={
+            <AliyunFeaturePage title="阿里雲編排與整合" description="多機輪換、預算接力、探活、DNS、通知與 RAM 審計">
+              {id => <AliyunOrchestrationPanel accountId={id} />}
+            </AliyunFeaturePage>
+          } />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/system" element={<SystemPage />} />
           <Route path="/export" element={<ExportPage />} />

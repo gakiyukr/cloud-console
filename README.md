@@ -135,7 +135,7 @@ cd web && pnpm typecheck && pnpm build
 
 ### 阿里雲帳號健康與隱形扣費體檢（第一輪 API 擴充）
 
-在「阿里雲」頁切換「帳號與費用」／「隱形扣費體檢」分頁，以「帳號管理 → 阿里雲」設定的站點（中國站／國際站）決定費用中心端點與 CDT 免費額度（中國內地 20 GB／非內地 200 GB）：
+在側欄「阿里雲 → 帳號與費用」／「隱形扣費體檢」（路由 `/aliyun/health`、`/aliyun/audit`），以「帳號管理 → 阿里雲」設定的站點（中國站／國際站）決定費用中心端點與 CDT 免費額度（中國內地 20 GB／非內地 200 GB）：
 
 - **帳號與費用**：CDT 開通自檢與一鍵開通、按地域／產品拆解的 CDT 流量池、帳戶餘額、當月帳單（逐產品，國際站顯示截尾抹零）、代金券與資源包到期日；結果快取 10 分鐘，可強制刷新。
 - **隱形扣費體檢**：全地域並行掃描（並行 6、60 秒預算），列出未開 CDT 按量高費實例、固定頻寬 ≥5 Mbps、停機仍扣費（KeepCharging）、閒置 EIP、未掛載雲碟、孤兒快照，附預估月損；可對實例重開、切換省錢停機（自動暫停守護監控以免被保活開回）與調整公網頻寬，並顯示系統事件預警。
@@ -143,7 +143,7 @@ cd web && pnpm typecheck && pnpm build
 
 ### 阿里雲 ECS 生命週期與 SWAS（第二輪 API 擴充）
 
-在「阿里雲」頁切換「ECS 建機」／「ECS 資源」／「SWAS 輕量」分頁：
+在側欄「阿里雲 → ECS 建機」／「ECS 資源」／「SWAS 輕量」（路由 `/aliyun/ecs/create`、`/aliyun/ecs/resources`、`/aliyun/swas`）：
 
 - **ECS 建機**：分段載入地域／可用區／規格／庫存／系統與自訂映像／金鑰對／每小時價格；送出 `RunInstances`（支援按量與 Spot、系統碟、公網頻寬、SSH 金鑰或密碼、冪等 `ClientToken`），以 SSE 回報進度並等待 `Running`，可勾選「加入守護」。密碼以 POST body 傳送，绝不進 URL、操作日誌或錯誤訊息。
 - **ECS 資源**：SSH 金鑰對建立（一次性 PEM 下載，不落盤）／匯入／綁定解綁／刪除；自訂映像建立／跨區複製／刪除；雲碟擴容（含 >2048 GiB 分區相容確認）／回滾／釋放；快照建立／刪除；實例變配、改名、刪除保護與更換系統碟。
@@ -152,7 +152,7 @@ cd web && pnpm typecheck && pnpm build
 
 ### 阿里雲網路資源（第三輪）
 
-在「阿里雲」頁切換「網路資源」分頁，並於「隱形扣費體檢」風險表提供一鍵清理：
+在側欄「阿里雲 → 網路資源」（路由 `/aliyun/network`），並於「隱形扣費體檢」風險表提供一鍵清理：
 
 - **EIP 四步無損更換**：讀取雲端 12 項屬性 → 配置新 EIP（複製計費／頻寬／ISP／共享頻寬包，冪等 `ClientToken`）→ 綁定新 EIP 至同一實例 → 移出舊 EIP 共享頻寬包並卸載／依選項釋放；SSE 串流回報每一步，失敗時保留舊 IP 並提供回滾指引。`keepOldIp` 保留的舊 IP 會上鎖 10 分鐘，避免被體檢清理誤刪。
 - **共享頻寬包與 EIP 限速**：`DescribeCommonBandwidthPackages`、`ModifyEipAddressAttribute`（只改 Bandwidth／Name）。
@@ -162,7 +162,7 @@ cd web && pnpm typecheck && pnpm build
 
 ### 阿里雲編排與整合（第四輪）
 
-在「阿里雲」頁切換「編排與整合」分頁：
+在側欄「阿里雲 → 編排與整合」（路由 `/aliyun/orchestration`）：
 
 - **多機輪換編排**：Shift 日／月排班、Balance 整點流量均衡、Composite 複合條件（AND／OR，支援流量百分比／GB、Running、探活、月費），先 DryRun 試算再確認套用。
 - **月費預算接力／均攤**：國際站 `RoundDownDiscount` 抹零僅顯示、不扣減預算觸發值；超預算時可接力到下一台或均攤。

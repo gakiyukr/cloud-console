@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Cloud, Loader2, Pencil, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react'
 import { Chip } from '@/components/chip'
-import { CustomSelect } from '@/components/ui/select'
-import { AliyunAccountHealth } from '@/components/aliyun-account-health'
-import { AliyunAuditPanel } from '@/components/aliyun-audit-panel'
-import { AliyunEcsCreate } from '@/components/aliyun-ecs-create'
-import { AliyunEcsResources } from '@/components/aliyun-ecs-resources'
-import { AliyunSwasPanel } from '@/components/aliyun-swas-panel'
-import { AliyunNetworkPanel } from '@/components/aliyun-network-panel'
-import { AliyunOrchestrationPanel } from '@/components/aliyun-orchestration-panel'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { toast } from '@heroui/react/toast'
@@ -176,8 +168,6 @@ export default function AliyunPage() {
   const [schedule, setSchedule] = useState<ScheduleState | null>(null)
   const [settings, setSettings] = useState<{ interval: string; billing: string; mode: string } | null>(null)
   const [logs, setLogs] = useState<string[] | null>(null)
-  const [activeTab, setActiveTab] = useState<'instances' | 'health' | 'audit' | 'ecs-create' | 'ecs-resources' | 'swas' | 'network' | 'orchestration'>('instances')
-  const [selectedAccountId, setSelectedAccountId] = useState<string>('')
 
   const load = useCallback(async () => {
     const response = await apiFetch('/api/guard/status')
@@ -193,7 +183,6 @@ export default function AliyunPage() {
         if (cancelled || !payload) return
         const enabled = (payload.accounts ?? []).filter(account => account.enabled)
         setAccounts(enabled)
-        setSelectedAccountId(previous => previous || (enabled[0] ? String(enabled[0].id) : ''))
       })
       .catch(() => undefined)
     load()
@@ -367,83 +356,9 @@ export default function AliyunPage() {
   }
 
   const instances = status?.instances ?? []
-  const tabs: Array<{ id: typeof activeTab; label: string }> = [
-    { id: 'instances', label: '守護實例' },
-    { id: 'health', label: '帳號與費用' },
-    { id: 'audit', label: '隱形扣費體檢' },
-    { id: 'ecs-create', label: 'ECS 建機' },
-    { id: 'ecs-resources', label: 'ECS 資源' },
-    { id: 'swas', label: 'SWAS 輕量' },
-    { id: 'network', label: '網路資源' },
-    { id: 'orchestration', label: '編排與整合' },
-  ]
 
   return (
     <div className="grid gap-5">
-      <nav aria-label="阿里雲功能" className="flex gap-1 overflow-x-auto border-b pb-2">
-        {tabs.map(tab => (
-          <button key={tab.id} type="button" aria-current={activeTab === tab.id ? 'page' : undefined}
-            onClick={() => setActiveTab(tab.id)}
-            className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              activeTab === tab.id ? 'bg-accent text-accent-foreground' : 'text-muted hover:bg-default hover:text-foreground'
-            }`}>
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-
-      {activeTab === 'health' ? (
-        accounts.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
-        ) : (
-          <div className="space-y-4">
-            <div className="w-72">
-              <CustomSelect id="aliyun-health-account" value={selectedAccountId}
-                options={accounts.map(account => ({ value: String(account.id), label: account.name }))}
-                onChange={setSelectedAccountId} />
-            </div>
-            {selectedAccountId ? <AliyunAccountHealth accountId={Number(selectedAccountId)} /> : null}
-          </div>
-        )
-      ) : null}
-
-      {activeTab === 'audit' ? (
-        accounts.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
-        ) : (
-          <div className="space-y-4">
-            <div className="w-72">
-              <CustomSelect id="aliyun-audit-account" value={selectedAccountId}
-                options={accounts.map(account => ({ value: String(account.id), label: account.name }))}
-                onChange={setSelectedAccountId} />
-            </div>
-            {selectedAccountId ? <AliyunAuditPanel accountId={Number(selectedAccountId)} /> : null}
-          </div>
-        )
-      ) : null}
-
-      {activeTab === 'ecs-create' || activeTab === 'ecs-resources' || activeTab === 'swas' || activeTab === 'network' || activeTab === 'orchestration' ? (
-        accounts.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted">請先至「帳號管理 → 阿里雲」新增並啟用帳號。</p>
-        ) : (
-          <div className="space-y-4">
-            <div className="w-72">
-              <CustomSelect id="aliyun-lifecycle-account" value={selectedAccountId}
-                options={accounts.map(account => ({ value: String(account.id), label: account.name }))}
-                onChange={setSelectedAccountId} />
-            </div>
-            {selectedAccountId ? (
-              activeTab === 'ecs-create' ? <AliyunEcsCreate accountId={Number(selectedAccountId)} /> :
-              activeTab === 'ecs-resources' ? <AliyunEcsResources accountId={Number(selectedAccountId)} /> :
-              activeTab === 'swas' ? <AliyunSwasPanel accountId={Number(selectedAccountId)} /> :
-              activeTab === 'network' ? <AliyunNetworkPanel accountId={Number(selectedAccountId)} /> :
-              <AliyunOrchestrationPanel accountId={Number(selectedAccountId)} />
-            ) : null}
-          </div>
-        )
-      ) : null}
-
-      <div className={activeTab === 'instances' ? 'grid gap-5' : 'hidden'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> 阿里雲守護</h1>
@@ -562,8 +477,6 @@ export default function AliyunPage() {
           </table>
         </Card.Content>
       </Card>
-
-      </div>
 
       {form && (
         <ModalShell title={form.index === undefined ? '新增阿里雲實例' : `編輯 ${form.name}`} onClose={() => setForm(null)}>
