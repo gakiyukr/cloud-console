@@ -18,7 +18,7 @@
 - **SSH 公鑰庫**：`/settings` 管理建機用公鑰（最多 50 筆）。
 - **日誌**：操作稽核與查詢。
 - **阿里雲守護**：與 console 同進程運行 `RunDaemonContext` 與 Telegram Bot；獨立 `guardhome/` 保存 config.json、state.json、heartbeat.json、cycle.lock、logs 與 backups；網頁提供狀態、實例 CRUD、開關機、排程、暫停、立即檢測、設定與日誌。
-- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、安全群組、OCI 執行個體、虛擬網路、保留 IP、監控、阿里雲守護、帳號管理、操作日誌、分享連結。
+- **前端**：Vite + React 19 + HeroUI 3，保留原控制台樣式；頁面為登入、EC2、Lightsail、安全群組、OCI 執行個體、虛擬網路、保留 IP、監控、阿里雲 ECS 守護、帳號管理、操作日誌、分享連結。
 
 ### 尚未包含（M3 後續）
 
@@ -123,7 +123,7 @@ cd web && pnpm typecheck && pnpm build
 
 ## 阿里雲守護（M2）
 
-守護使用獨立 `guardhome/`（`config.json`、`state.json`、`heartbeat.json`、`cycle.lock`、`logs/`、`backups/`），由 `serve` 以 context 化生命週期啟動；API 掛在 `/api/guard/*`，與 console 的 `/api/session`、`/api/logs` 不衝突。
+守護使用獨立 `guardhome/`（`config.json`、`state.json`、`heartbeat.json`、`cycle.lock`、`logs/`、`backups/`），由 `serve` 以 context 化生命週期啟動；API 掛在 `/api/guard/*`，與 console 的 `/api/session`、`/api/logs` 不衝突。前端路徑為 `/aliyun/ecs/guard`（側欄「阿里雲 → ECS 守護」，與 ECS 建機／ECS 資源同層）；舊路徑 `/aliyun/guard` 與 `/aliyun` 會重導至此。
 
 - `GET /api/guard/status`：檢測摘要與每實例狀態。
 - `GET/POST/PUT/DELETE /api/guard/instances...`：守護實例 CRUD。

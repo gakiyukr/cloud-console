@@ -361,9 +361,9 @@ export default function AliyunPage() {
     <div className="grid gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> 阿里雲守護</h1>
+          <h1 className="flex items-center gap-2 text-xl font-semibold"><Cloud size={20} /> ECS 守護與實例</h1>
           <p className="mt-1 break-all text-sm text-default-500">
-            CDT 流量保活與止損；守護資料位於 <code className="break-all">{status?.guard_home}</code>
+            阿里雲 ECS 實例的 CDT 流量保活與止損；守護資料位於 <code className="break-all">{status?.guard_home}</code>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

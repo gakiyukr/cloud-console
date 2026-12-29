@@ -70,14 +70,14 @@ const NAV_GROUPS: NavGroup[] = [
     id: "aliyun",
     label: "阿里雲",
     items: [
-      { href: "/aliyun/guard", label: "守護與實例", icon: Cloud },
-      { href: "/aliyun/health", label: "帳號與費用", icon: Activity },
-      { href: "/aliyun/audit", label: "隱形扣費體檢", icon: Shield },
+      { href: "/aliyun/ecs/guard", label: "ECS 守護", icon: Cloud },
       { href: "/aliyun/ecs/create", label: "ECS 建機", icon: Plus },
       { href: "/aliyun/ecs/resources", label: "ECS 資源", icon: Server },
       { href: "/aliyun/swas", label: "SWAS 輕量", icon: CloudCog },
       { href: "/aliyun/network", label: "網路資源", icon: Network },
       { href: "/aliyun/orchestration", label: "編排與整合", icon: Zap },
+      { href: "/aliyun/audit", label: "隱形扣費體檢", icon: Shield },
+      { href: "/aliyun/health", label: "帳號與費用", icon: Activity },
     ],
   },
   {
