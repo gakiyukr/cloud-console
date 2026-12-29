@@ -555,6 +555,13 @@ func TestAliyunAuditSixRisks(t *testing.T) {
 	if len(items) != 6 {
 		t.Fatalf("應恰好 6 項風險，got %d: %v", len(items), items)
 	}
+	// 完全成功時 skipped/errors 必須序列化為 [] 而非 null，否則前端 .length 會丟 TypeError。
+	if _, ok := body["skipped"].([]any); !ok {
+		t.Fatalf("skipped 應為空陣列而非 null: %#v", body["skipped"])
+	}
+	if _, ok := body["errors"].([]any); !ok {
+		t.Fatalf("errors 應為空陣列而非 null: %#v", body["errors"])
+	}
 	instances, _ := body["instances"].([]any)
 	if len(instances) != 3 {
 		t.Fatalf("應列出 3 台實例: %v", instances)

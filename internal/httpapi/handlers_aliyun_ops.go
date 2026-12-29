@@ -511,9 +511,13 @@ func priceKeepCharging(site string) float64 {
 // scanAliyunRegions 並行掃描所有地域的實例／閒置 EIP／未掛載雲碟／快照與實例即時出向速率。
 // 超過預算的地域標記為 skipped；單一呼叫失敗只記錄錯誤，不中斷整個掃描。
 func scanAliyunRegions(client AliyunClient, deadline time.Time) (scans []aliyunRegionScan, skipped []string, errs []string) {
+	// 初始化為空 slice 而非 nil，确保 JSON 序列化為 [] 而非 null（前端直接讀 .length）。
+	scans = []aliyunRegionScan{}
+	skipped = []string{}
+	errs = []string{}
 	regions, err := client.ListRegions()
 	if err != nil {
-		return nil, nil, []string{"ListRegions: " + err.Error()}
+		return scans, skipped, []string{"ListRegions: " + err.Error()}
 	}
 	jobs := make(chan string)
 	results := make(chan aliyunRegionScan, len(regions))

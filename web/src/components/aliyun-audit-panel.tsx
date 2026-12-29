@@ -204,16 +204,16 @@ export function AliyunAuditPanel({ accountId }: { accountId: number }) {
         <Card><Card.Content className="p-4 text-center"><p className="text-xs text-muted">低風險</p><p className="text-2xl font-semibold">{data.summary.low}</p></Card.Content></Card>
       </div>
 
-      {data.errors.length > 0 || data.skipped.length > 0 ? (
+      {(data.errors || []).length > 0 || (data.skipped || []).length > 0 ? (
         <p className="text-xs text-muted">
-          部分地域未完整掃描（{data.skipped.length} 個逾時略過、{data.errors.length} 個查詢錯誤）；結果僅供參考，請至 AWS 主控台覆核。
+          部分地域未完整掃描（{(data.skipped || []).length} 個逾時略過、{(data.errors || []).length} 個查詢錯誤）；結果僅供參考，請至阿里雲主控台覆核。
         </p>
       ) : null}
 
       <Card>
         <Card.Content className="grid gap-2 p-5">
-          <h3 className="font-semibold">隱形扣費風險（{data.items.length}）</h3>
-          {data.items.length === 0 ? (
+          <h3 className="font-semibold">隱形扣費風險（{(data.items || []).length}）</h3>
+          {(data.items || []).length === 0 ? (
             <p className="py-4 text-center text-sm text-muted">未發現常見的隱形扣費項目。</p>
           ) : (
             <div className="overflow-x-auto">
@@ -249,8 +249,8 @@ export function AliyunAuditPanel({ accountId }: { accountId: number }) {
 
       <Card>
         <Card.Content className="grid gap-2 p-5">
-          <h3 className="font-semibold">ECS 實例與即時出向（{data.instances.length}）</h3>
-          {data.instances.length === 0 ? (
+          <h3 className="font-semibold">ECS 實例與即時出向（{(data.instances || []).length}）</h3>
+          {(data.instances || []).length === 0 ? (
             <p className="py-4 text-center text-sm text-muted">尚無實例。</p>
           ) : (
             <div className="overflow-x-auto">
